@@ -498,6 +498,40 @@ pub async fn maloja_request(
     Ok(json)
 }
 
+#[tauri::command]
+pub async fn frankentune_http_request(
+    method: String,
+    url: String,
+    bearer_token: Option<String>,
+    body: Option<String>,
+) -> Result<(u16, String), String> {
+    let client = provider_http_client()?;
+    let m = match method.to_uppercase().as_str() {
+        "POST" => reqwest::Method::POST,
+        "PUT" => reqwest::Method::PUT,
+        "DELETE" => reqwest::Method::DELETE,
+        "PATCH" => reqwest::Method::PATCH,
+        _ => reqwest::Method::GET,
+    };
+    let mut req = client.request(m, &url);
+    if let Some(tok) = bearer_token {
+        req = req.header("Authorization", format!("Bearer {tok}"));
+    }
+    if let Some(b) = body {
+        req = req.header("Content-Type", "application/json").body(b);
+    }
+    let resp = req
+        .send()
+        .await
+        .map_err(psysonic_core::log_sanitize::reqwest_error_text)?;
+    let status = resp.status().as_u16();
+    let text = resp
+        .text()
+        .await
+        .map_err(psysonic_core::log_sanitize::reqwest_error_text)?;
+    Ok((status, text))
+}
+
 #[cfg(test)]
 mod icy_tests;
 #[cfg(test)]

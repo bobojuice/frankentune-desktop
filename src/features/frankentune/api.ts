@@ -1,3 +1,4 @@
+import { invoke } from '@tauri-apps/api/core';
 import { getAuthParams } from '@/lib/api/subsonicClient';
 import { useAuthStore } from '@/store/authStore';
 import type { FrankentuneSession } from './types';
@@ -23,18 +24,27 @@ export function deriveDefaultEngineUrl(): string {
   if (active?.url) {
     try {
       const parsed = new URL(active.url.startsWith('http') ? active.url : `http://${active.url}`);
-      return `${parsed.protocol}//${parsed.hostname}:9190`;
+      return `${parsed.protocol}//${parsed.hostname}:9181`;
     } catch {
       // fall through to default
     }
   }
-  return 'http://192.168.1.122:9190';
+  return 'http://192.168.1.122:9181';
 }
 
 export function getEngineUrl(): string {
   try {
     const saved = localStorage.getItem(ENGINE_URL_STORAGE_KEY)?.trim();
-    if (saved) return saved.replace(/\/+$/, '');
+    if (saved) {
+      const cleaned = saved.replace(/\/+$/, '');
+      // Migrate the earlier :9190 default (loopback-only on audio-ops01) to :9181.
+      if (cleaned.endsWith(':9190')) {
+        const migrated = `${cleaned.slice(0, -5)}:9181`;
+        localStorage.setItem(ENGINE_URL_STORAGE_KEY, migrated);
+        return migrated;
+      }
+      return cleaned;
+    }
   } catch {
     // ignore storage errors
   }
@@ -50,6 +60,35 @@ export function setEngineUrl(url: string): void {
     // ignore storage errors
   }
   clearFrankentuneSession();
+}
+
+function isTauriRuntime(): boolean {
+  return typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window;
+}
+
+async function rawHttp(
+  method: string,
+  url: string,
+  opts: { bearerToken?: string; body?: string } = {},
+): Promise<{ status: number; text: string }> {
+  if (isTauriRuntime()) {
+    const [status, text] = await invoke<[number, string]>('frankentune_http_request', {
+      method,
+      url,
+      bearerToken: opts.bearerToken ?? null,
+      body: opts.body ?? null,
+    });
+    return { status, text };
+  }
+  const res = await fetch(url, {
+    method,
+    headers: {
+      ...(opts.bearerToken ? { Authorization: `Bearer ${opts.bearerToken}` } : {}),
+      ...(opts.body !== undefined ? { 'Content-Type': 'application/json' } : {}),
+    },
+    body: opts.body,
+  });
+  return { status: res.status, text: await res.text() };
 }
 
 function getActiveAccount() {
@@ -89,19 +128,17 @@ async function login(): Promise<FrankentuneSession> {
   const { u, s, t } = getAuthParams(server.username, server.password);
   const url = `${getEngineUrl()}${API_PATH}/login`;
 
-  const promise = fetch(url, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+  const promise = rawHttp('POST', url, {
     body: JSON.stringify({ username: u, s, t }),
   })
-    .then(async (res) => {
-      if (!res.ok) {
+    .then(({ status, text }) => {
+      if (status < 200 || status >= 300) {
         throw new FrankentuneError(
-          res.status,
-          res.status === 401 ? 'Frankentune engine refused the login' : `Engine error (${res.status})`,
+          status,
+          status === 401 ? 'Frankentune engine refused the login' : `Engine error (${status})`,
         );
       }
-      const body = (await res.json()) as { token?: string; username?: string; admin?: boolean };
+      const body = JSON.parse(text) as { token?: string; username?: string; admin?: boolean };
       if (typeof body.token !== 'string' || !body.token || !body.username) {
         throw new FrankentuneError(0, 'Invalid login response from engine');
       }
@@ -136,9 +173,9 @@ export async function ensureSession(): Promise<FrankentuneSession> {
 
 export async function checkEngineHealth(): Promise<{ ok: boolean; version?: string; error?: string }> {
   try {
-    const res = await fetch(`${getEngineUrl()}${API_PATH}/health`);
-    if (!res.ok) return { ok: false, error: `HTTP ${res.status}` };
-    const data = (await res.json()) as { version?: string; db?: string };
+    const { status, text } = await rawHttp('GET', `${getEngineUrl()}${API_PATH}/health`);
+    if (status < 200 || status >= 300) return { ok: false, error: `HTTP ${status}` };
+    const data = JSON.parse(text) as { version?: string; db?: string };
     return { ok: data.db === 'ok', version: data.version };
   } catch (err) {
     return { ok: false, error: err instanceof Error ? err.message : 'Unreachable' };
@@ -152,37 +189,44 @@ export async function frankentuneFetch<T>(
 ): Promise<T> {
   const session = await ensureSession();
   const reqId = currentIdentity();
-  let res: Response;
+  let status: number;
+  let text: string;
   try {
-    res = await fetch(`${getEngineUrl()}${API_PATH}${path}`, {
-      method: init.method ?? 'GET',
-      headers: {
-        Authorization: `Bearer ${session.token}`,
-        ...(init.body === undefined ? {} : { 'Content-Type': 'application/json' }),
-      },
+    const res = await rawHttp(init.method ?? 'GET', `${getEngineUrl()}${API_PATH}${path}`, {
+      bearerToken: session.token,
       body: init.body === undefined ? undefined : JSON.stringify(init.body),
     });
-  } catch {
-    throw new FrankentuneError(0, `Frankentune engine unreachable at ${getEngineUrl()}`);
+    status = res.status;
+    text = res.text;
+  } catch (err) {
+    throw new FrankentuneError(
+      0,
+      err instanceof Error ? err.message : `Frankentune engine unreachable at ${getEngineUrl()}`,
+    );
   }
 
   if (currentIdentity() !== reqId) {
     throw new FrankentuneError(0, 'Account changed');
   }
 
-  if (res.status === 401 && !retried) {
+  if (status === 401 && !retried) {
     clearFrankentuneSession();
     return frankentuneFetch<T>(path, init, true);
   }
 
-  if (!res.ok) {
-    const body = await res.json().catch(() => null) as { detail?: unknown } | null;
+  if (status < 200 || status >= 300) {
+    let detail: unknown;
+    try {
+      detail = (JSON.parse(text) as { detail?: unknown }).detail;
+    } catch {
+      detail = undefined;
+    }
     throw new FrankentuneError(
-      res.status,
-      typeof body?.detail === 'string' ? body.detail : `Engine error (${res.status})`,
-      body?.detail,
+      status,
+      typeof detail === 'string' ? detail : `Engine error (${status})`,
+      detail,
     );
   }
 
-  return (await res.json()) as T;
+  return JSON.parse(text) as T;
 }

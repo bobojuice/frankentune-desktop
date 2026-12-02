@@ -713,6 +713,7 @@ pub fn run() {
             psysonic_integration::remote::get_top_radio_stations,
             psysonic_integration::remote::fetch_url_bytes,
             psysonic_integration::remote::fetch_json_url,
+            psysonic_integration::remote::frankentune_http_request,
             psysonic_integration::remote::fetch_icy_metadata,
             psysonic_integration::remote::resolve_stream_url,
             psysonic_analysis::commands::analysis_get_waveform,

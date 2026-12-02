@@ -1,5 +1,5 @@
 import { useMemo } from 'react';
-import { Heart, Maximize2, Music, Radio } from 'lucide-react';
+import { Heart, Maximize2, Music, Radio, ThumbsDown } from 'lucide-react';
 import type { TFunction } from 'i18next';
 import { queueSongRating } from '@/features/playback/store/pendingStarSync';
 import type { InternetRadioStation, SubsonicOpenArtistRef } from '@/lib/api/subsonicTypes';
@@ -32,6 +32,8 @@ import { offlineActionPolicy } from '@/features/offline';
 import { buildAlbumDetailPath, buildArtistDetailPath } from '@/lib/navigation/detailServerScope';
 import { prepareTransientUiOpen } from '@/lib/dom/transientUi';
 import { useShowStarRatings } from '@/store/starRatings';
+import { useFrankentuneDislikesStore } from '@/features/frankentune';
+import { showToast } from '@/lib/dom/toast';
 
 interface Props {
   currentTrack: Track | null;
@@ -71,6 +73,7 @@ export function PlayerTrackInfo({
   // `track.serverId` is only stamped on owned/multi-server rows.
   const activeServerId = useAuthStore(s => s.activeServerId ?? '');
   const showStarRatings = useShowStarRatings();
+  const trackDisliked = useFrankentuneDislikesStore(s => s.isDisliked('track', currentTrack?.id));
   const networkLabel = useEnrichmentPrimaryLabel() ?? '';
   const networkIcon = useEnrichmentPrimaryIcon();
   const playbackCoverRef = usePlaybackTrackCoverRef(
@@ -243,15 +246,30 @@ export function PlayerTrackInfo({
         )}
       </div>
       {currentTrack && !isRadio && isLayoutVisible('favorite') && playerPolicy.canFavorite && (
-        <button
-          className={`player-btn player-btn-sm player-star-btn${isStarred ? ' is-starred' : ''}`}
-          onClick={toggleStar}
-          aria-label={isStarred ? t('contextMenu.unfavorite') : t('contextMenu.favorite')}
-          data-tooltip={isStarred ? t('contextMenu.unfavorite') : t('contextMenu.favorite')}
-          style={{ flexShrink: 0 }}
-        >
-          <Heart size={15} fill={isStarred ? 'currentColor' : 'none'} />
-        </button>
+        <>
+          <button
+            className={`player-btn player-btn-sm player-star-btn${isStarred ? ' is-starred' : ''}`}
+            onClick={toggleStar}
+            aria-label={isStarred ? t('contextMenu.unfavorite') : t('contextMenu.favorite')}
+            data-tooltip={isStarred ? t('contextMenu.unfavorite') : t('contextMenu.favorite')}
+            style={{ flexShrink: 0 }}
+          >
+            <Heart size={15} fill={isStarred ? 'currentColor' : 'none'} />
+          </button>
+          <button
+            className={`player-btn player-btn-sm${trackDisliked ? ' active' : ''}`}
+            onClick={() => {
+              void useFrankentuneDislikesStore.getState().toggleDislike('track', currentTrack.id)
+                .then(next => showToast(next ? 'Track disliked (synced)' : 'Track dislike removed', 2000, 'info'))
+                .catch(() => showToast('Could not save dislike', 2500, 'error'));
+            }}
+            aria-label={trackDisliked ? 'Remove track dislike' : 'Dislike track'}
+            data-tooltip={trackDisliked ? 'Remove track dislike' : 'Dislike track'}
+            style={{ color: trackDisliked ? '#f87171' : 'var(--text-muted)', flexShrink: 0 }}
+          >
+            <ThumbsDown size={14} fill={trackDisliked ? 'currentColor' : 'none'} />
+          </button>
+        </>
       )}
       {currentTrack && !isRadio && enrichmentPrimaryId !== null && isLayoutVisible('lastfmLove') && (
         <button

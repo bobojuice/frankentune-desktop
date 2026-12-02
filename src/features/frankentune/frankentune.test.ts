@@ -12,9 +12,11 @@ describe('Frankentune API & dislikes store', () => {
     });
   });
 
-  it('persists and normalizes custom engine URL', () => {
-    setEngineUrl('http://192.168.1.122:9190///');
-    expect(getEngineUrl()).toBe('http://192.168.1.122:9190');
+  it('persists and normalizes custom engine URL and migrates :9190 to :9181', () => {
+    setEngineUrl('http://192.168.1.122:9181///');
+    expect(getEngineUrl()).toBe('http://192.168.1.122:9181');
+    setEngineUrl('http://192.168.1.122:9190');
+    expect(getEngineUrl()).toBe('http://192.168.1.122:9181');
   });
 
   it('tracks disliked items in store', () => {

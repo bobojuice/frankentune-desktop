@@ -51,6 +51,7 @@ import { readDetailServerId } from '@/lib/navigation/detailServerScope';
 import { coverServerScopeForServerId } from '@/cover/serverScope';
 import { deriveEntitySourceScopes } from '@/lib/library/libraryBrowseScope';
 import { benchmarkDetailAttrs } from '@/lib/perf/benchmarkDetail';
+import { ArtistCatalogSection } from '@/features/frankentune';
 
 
 export default function ArtistDetail() {
@@ -550,6 +551,7 @@ export default function ArtistDetail() {
           default: return null;
         }
       })}
+      <ArtistCatalogSection artistName={artist.name} />
     </div>
   );
 }

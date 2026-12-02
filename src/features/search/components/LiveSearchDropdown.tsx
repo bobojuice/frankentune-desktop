@@ -1,7 +1,7 @@
 import { type RefObject } from 'react';
 import { useNavigate } from 'react-router';
 import { useTranslation } from 'react-i18next';
-import { Users, Disc3, Music, Database, Globe } from 'lucide-react';
+import { Users, Disc3, Music, Database, Globe, Download } from 'lucide-react';
 import { useNavigateToAlbum, albumArtistDisplayName } from '@/features/album';
 import { usePlayerStore } from '@/features/playback/store/playerStore';
 import { useLiveSearchScopeStore } from '@/store/liveSearchScopeStore';
@@ -245,6 +245,26 @@ export default function LiveSearchDropdown({
           ) : null}
         </>;
       })()}
+      {query.trim().length > 0 && (
+        <div className="search-section" style={{ borderTop: '1px solid rgba(255,255,255,0.08)', paddingTop: 6 }}>
+          <button
+            type="button"
+            className="search-result-item"
+            onClick={() => {
+              const q = query.trim();
+              setOpen(false);
+              setQuery('');
+              navigate(`/frankentune?q=${encodeURIComponent(q)}`);
+            }}
+          >
+            <Download size={15} />
+            <div>
+              <div className="search-result-name">Search &amp; Get &ldquo;{query.trim()}&rdquo; on Frankentune</div>
+              <div className="search-result-sub">Deezer, Popular, Discovery &amp; Discogs</div>
+            </div>
+          </button>
+        </div>
+      )}
     </div>
   );
 }

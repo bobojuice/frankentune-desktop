@@ -19,7 +19,7 @@ export function useNowPlayingTrayTitle(currentTrack: Track | null, isPlaying: bo
           // GNOME Cantarell, etc.), while the Miscellaneous-Technical pair
           // `⏵`/`⏸` shares metrics and stays centred next to the text.
           const state = isPlaying ? '⏵' : '⏸';
-          const title = `${state} ${currentTrack.artist} - ${currentTrack.title} | Psysonic`;
+          const title = `${state} ${currentTrack.artist} - ${currentTrack.title} | Frankentune`;
           document.title = title;
           await appWindow.setTitle(title);
           await setTrayTooltip({
@@ -27,8 +27,8 @@ export function useNowPlayingTrayTitle(currentTrack: Track | null, isPlaying: bo
             playbackState: isPlaying ? 'play' : 'pause',
           }).catch(() => {});
         } else {
-          document.title = 'Psysonic';
-          await appWindow.setTitle('Psysonic');
+          document.title = 'Frankentune';
+          await appWindow.setTitle('Frankentune');
           await setTrayTooltip({
             tooltip: '',
             playbackState: 'stop',

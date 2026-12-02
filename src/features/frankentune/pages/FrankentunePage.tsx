@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react';
+import { useSearchParams } from 'react-router';
 import { Download, RefreshCw, Search, UserPlus, UserMinus, X } from 'lucide-react';
 import { showToast } from '@/lib/dom/toast';
 import {
@@ -32,6 +33,8 @@ function isRecentRelease(releaseDate?: string | null): boolean {
 }
 
 export default function FrankentunePage() {
+  const [searchParams] = useSearchParams();
+  const initialQ = searchParams.get('q') ?? '';
   const [pageTab, setPageTab] = useState<PageTab>('search');
   const [engineInput, setEngineInput] = useState(() => getEngineUrl());
   const [health, setHealth] = useState<{ ok: boolean; version?: string; error?: string } | null>(null);
@@ -39,7 +42,7 @@ export default function FrankentunePage() {
   // Search & Get state
   const [searchTab, setSearchTab] = useState<SearchTab>('deezer');
   const [entityType, setEntityType] = useState<SearchEntityType>('album');
-  const [query, setQuery] = useState('');
+  const [query, setQuery] = useState(initialQ);
   const [searching, setSearching] = useState(false);
   const [results, setResults] = useState<CatalogSearchItem[]>([]);
   const [busyId, setBusyId] = useState<string | null>(null);
@@ -111,19 +114,18 @@ export default function FrankentunePage() {
     else showToast(`Engine check failed: ${res.error ?? 'unreachable'}`, 3000, 'error');
   };
 
-  const handleSearch = async (e: FormEvent) => {
-    e.preventDefault();
-    const q = query.trim();
+  const runSearch = useCallback(async (rawQuery: string, tab: SearchTab, type: SearchEntityType) => {
+    const q = rawQuery.trim();
     if (!q) return;
     setSearching(true);
     try {
       let path = '';
-      if (searchTab === 'deezer') {
-        path = `/deezer/search?type=${entityType}&q=${encodeURIComponent(q)}&limit=20`;
-      } else if (searchTab === 'popular') {
-        const t = entityType === 'artist' ? 'album' : entityType;
+      if (tab === 'deezer') {
+        path = `/deezer/search?type=${type}&q=${encodeURIComponent(q)}&limit=20`;
+      } else if (tab === 'popular') {
+        const t = type === 'artist' ? 'album' : type;
         path = `/search/popular?type=${t}&q=${encodeURIComponent(q)}&limit=20`;
-      } else if (searchTab === 'discovery') {
+      } else if (tab === 'discovery') {
         path = `/discovery/search?q=${encodeURIComponent(q)}`;
       } else {
         path = `/discogs/search?q=${encodeURIComponent(q)}`;
@@ -136,6 +138,19 @@ export default function FrankentunePage() {
     } finally {
       setSearching(false);
     }
+  }, []);
+
+  useEffect(() => {
+    if (initialQ.trim()) {
+      setPageTab('search');
+      setQuery(initialQ);
+      void runSearch(initialQ, searchTab, entityType);
+    }
+  }, [initialQ]);
+
+  const handleSearch = async (e: FormEvent) => {
+    e.preventDefault();
+    await runSearch(query, searchTab, entityType);
   };
 
   const handleRequestGet = async (item: CatalogSearchItem) => {
