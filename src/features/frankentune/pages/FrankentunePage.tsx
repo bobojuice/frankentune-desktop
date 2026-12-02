@@ -1,14 +1,22 @@
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react';
 import { useSearchParams } from 'react-router';
-import { Download, RefreshCw, Search, UserPlus, UserMinus, X } from 'lucide-react';
+import { Check, Download, RefreshCw, Search, UserPlus, UserMinus, X } from 'lucide-react';
 import { showToast } from '@/lib/dom/toast';
 import {
   checkEngineHealth,
+  FrankentuneError,
   frankentuneFetch,
   getEngineUrl,
   setEngineUrl,
 } from '../api';
 import { useFrankentuneDislikesStore } from '../dislikesStore';
+import {
+  buildRequestStateMap,
+  isRequestLocked,
+  requestKey,
+  requestStateLabel,
+} from '../requestState';
+import AlbumPreviewModal from '../components/AlbumPreviewModal';
 import {
   getOwnedTracks,
   isInLibrary,
@@ -49,6 +57,8 @@ export default function FrankentunePage() {
   const [searching, setSearching] = useState(false);
   const [results, setResults] = useState<CatalogSearchItem[]>([]);
   const [busyId, setBusyId] = useState<string | null>(null);
+  const [requestStates, setRequestStates] = useState<Record<string, string>>({});
+  const [selectedAlbum, setSelectedAlbum] = useState<CatalogSearchItem | null>(null);
 
   // Requests & Inbox state
   const [requests, setRequests] = useState<FrankentuneRequest[]>([]);
@@ -102,6 +112,14 @@ export default function FrankentunePage() {
   useEffect(() => {
     void refreshHealth();
     void loadDislikes();
+    frankentuneFetch<FrankentuneRequest[]>('/requests')
+      .then(reqs => {
+        if (Array.isArray(reqs)) {
+          setRequests(reqs);
+          setRequestStates(prev => ({ ...buildRequestStateMap(reqs), ...prev }));
+        }
+      })
+      .catch(() => {});
   }, [refreshHealth, loadDislikes]);
 
   useEffect(() => {
@@ -158,26 +176,32 @@ export default function FrankentunePage() {
 
   const handleRequestGet = async (item: CatalogSearchItem) => {
     const key = String(item.id);
-    setBusyId(key);
+    const kind = entityType === 'track' ? 'track' : 'album';
+    const source = searchTab === 'discogs' ? 'discogs' : 'deezer';
+    const rKey = requestKey(source, kind, key);
+    setRequestStates(prev => ({ ...prev, [rKey]: 'sending' }));
     try {
-      const kind = entityType === 'track' ? 'track' : 'album';
-      const source = searchTab === 'discogs' ? 'discogs' : 'deezer';
-      await frankentuneFetch('/requests', {
+      const res = await frankentuneFetch<{ state?: string }>('/requests', {
         method: 'POST',
         body: {
           kind,
           source,
-          source_id: String(item.id),
+          source_id: key,
           artist: item.artist ?? '',
           album: item.title ?? item.album ?? item.name ?? '',
-          mode: 'missing',
+          mode: isPartialLibrary(item) ? 'missing' : 'full',
         },
       });
+      setRequestStates(prev => ({ ...prev, [rKey]: res.state || 'queued' }));
       showToast(`Requested: ${item.title ?? item.name ?? item.id}`, 2500, 'success');
     } catch (err) {
-      showToast(err instanceof Error ? err.message : 'Request failed', 3000, 'error');
-    } finally {
-      setBusyId(null);
+      if (err instanceof FrankentuneError && err.status === 409) {
+        const st = (err.detail as { state?: string } | undefined)?.state || 'queued';
+        setRequestStates(prev => ({ ...prev, [rKey]: st }));
+      } else {
+        setRequestStates(prev => ({ ...prev, [rKey]: 'failed' }));
+        showToast(err instanceof Error ? err.message : 'Request failed', 3000, 'error');
+      }
     }
   };
 
@@ -243,6 +267,14 @@ export default function FrankentunePage() {
       showToast(err instanceof Error ? err.message : 'Dismiss failed', 3000, 'error');
     }
   };
+
+  const artistNameById = useMemo(() => {
+    const map = new Map<number, string>();
+    for (const f of follows) {
+      if (f.artist_name) map.set(f.artist_id, f.artist_name);
+    }
+    return map;
+  }, [follows]);
 
   const { newSuggestions, moreSuggestions } = useMemo(() => {
     const recent: FollowSuggestion[] = [];
@@ -351,11 +383,30 @@ export default function FrankentunePage() {
               const title = item.title ?? item.name ?? item.album ?? String(item.id);
               const sub = item.artist ?? (item.year ? String(item.year) : '');
               const isArtist = entityType === 'artist' && searchTab === 'deezer';
+              const kind = entityType === 'track' ? 'track' : 'album';
+              const source = searchTab === 'discogs' ? 'discogs' : 'deezer';
+              const reqState = requestStates[requestKey(source, kind, item.id)];
+              const locked = isRequestLocked(reqState);
+              const canPreviewAlbum = searchTab === 'deezer' && entityType === 'album';
               return (
                 <div key={`${searchTab}-${item.id}`} className="ft-card">
-                  {item.cover && <img className="ft-cover" src={item.cover} alt="" loading="lazy" />}
+                  {item.cover && (
+                    <img
+                      className={`ft-cover${canPreviewAlbum ? ' ft-clickable' : ''}`}
+                      src={item.cover}
+                      alt=""
+                      loading="lazy"
+                      onClick={canPreviewAlbum ? () => setSelectedAlbum(item) : undefined}
+                    />
+                  )}
                   <div className="ft-card-body">
-                    <div className="ft-card-title" title={title}>{title}</div>
+                    <div
+                      className={`ft-card-title${canPreviewAlbum ? ' ft-clickable' : ''}`}
+                      title={title}
+                      onClick={canPreviewAlbum ? () => setSelectedAlbum(item) : undefined}
+                    >
+                      {title}
+                    </div>
                     {sub && <div className="ft-card-sub" title={sub}>{sub}</div>}
                     <div className="ft-card-actions">
                       {isInLibrary(item) && <span className="ft-badge in-lib">In library</span>}
@@ -364,14 +415,15 @@ export default function FrankentunePage() {
                           Partly here{getOwnedTracks(item) ? ` · ${getOwnedTracks(item)}` : ''}
                         </span>
                       )}
-                      {!isArtist && (
+                      {!isArtist && !isInLibrary(item) && (
                         <button
                           type="button"
-                          className="btn btn-primary"
-                          disabled={busyId === String(item.id)}
+                          className={`btn ${locked ? 'btn-surface' : 'btn-primary'}`}
+                          disabled={locked}
                           onClick={() => void handleRequestGet(item)}
                         >
-                          <Download size={13} /> Get
+                          {locked ? <Check size={13} /> : <Download size={13} />}
+                          {reqState ? requestStateLabel(reqState) : 'Get'}
                         </button>
                       )}
                       {(isArtist || item.artist_id) && (
@@ -475,22 +527,28 @@ export default function FrankentunePage() {
 
           <div className="ft-section-title">New (last 90 days) · {newSuggestions.length}</div>
           <div className="ft-list">
-            {newSuggestions.map(s => (
-              <div key={s.album_id} className="ft-row">
-                <div className="ft-row-info">
-                  <div className="ft-card-title">{s.title}</div>
-                  <div className="ft-card-sub">{s.release_date ?? 'Undated'} · {s.record_type ?? 'release'}</div>
+            {newSuggestions.map(s => {
+              const artistName = artistNameById.get(s.artist_id);
+              const sub = [artistName, s.release_date ?? 'Undated', s.record_type ?? 'release']
+                .filter(Boolean)
+                .join(' · ');
+              return (
+                <div key={s.album_id} className="ft-row">
+                  <div className="ft-row-info">
+                    <div className="ft-card-title">{s.title}</div>
+                    <div className="ft-card-sub">{sub}</div>
+                  </div>
+                  <div className="ft-card-actions">
+                    <button type="button" className="btn btn-primary" onClick={() => void handleSuggestionGet(s.album_id)}>
+                      <Download size={13} /> Get
+                    </button>
+                    <button type="button" className="btn btn-surface" onClick={() => void handleSuggestionDismiss(s.album_id)}>
+                      Dismiss
+                    </button>
+                  </div>
                 </div>
-                <div className="ft-card-actions">
-                  <button type="button" className="btn btn-primary" onClick={() => void handleSuggestionGet(s.album_id)}>
-                    <Download size={13} /> Get
-                  </button>
-                  <button type="button" className="btn btn-surface" onClick={() => void handleSuggestionDismiss(s.album_id)}>
-                    Dismiss
-                  </button>
-                </div>
-              </div>
-            ))}
+              );
+            })}
             {newSuggestions.length === 0 && <div className="ft-empty">No new releases in the last 90 days.</div>}
           </div>
 
@@ -498,22 +556,28 @@ export default function FrankentunePage() {
             <>
               <div className="ft-section-title">More · {moreSuggestions.length}</div>
               <div className="ft-list">
-                {moreSuggestions.map(s => (
-                  <div key={s.album_id} className="ft-row">
-                    <div className="ft-row-info">
-                      <div className="ft-card-title">{s.title}</div>
-                      <div className="ft-card-sub">{s.release_date ?? 'Undated'} · {s.record_type ?? 'release'}</div>
+                {moreSuggestions.map(s => {
+                  const artistName = artistNameById.get(s.artist_id);
+                  const sub = [artistName, s.release_date ?? 'Undated', s.record_type ?? 'release']
+                    .filter(Boolean)
+                    .join(' · ');
+                  return (
+                    <div key={s.album_id} className="ft-row">
+                      <div className="ft-row-info">
+                        <div className="ft-card-title">{s.title}</div>
+                        <div className="ft-card-sub">{sub}</div>
+                      </div>
+                      <div className="ft-card-actions">
+                        <button type="button" className="btn btn-primary" onClick={() => void handleSuggestionGet(s.album_id)}>
+                          <Download size={13} /> Get
+                        </button>
+                        <button type="button" className="btn btn-surface" onClick={() => void handleSuggestionDismiss(s.album_id)}>
+                          Dismiss
+                        </button>
+                      </div>
                     </div>
-                    <div className="ft-card-actions">
-                      <button type="button" className="btn btn-primary" onClick={() => void handleSuggestionGet(s.album_id)}>
-                        <Download size={13} /> Get
-                      </button>
-                      <button type="button" className="btn btn-surface" onClick={() => void handleSuggestionDismiss(s.album_id)}>
-                        Dismiss
-                      </button>
-                    </div>
-                  </div>
-                ))}
+                  );
+                })}
               </div>
             </>
           )}
@@ -543,6 +607,20 @@ export default function FrankentunePage() {
             <div className="ft-empty">You are not following any artists yet.</div>
           )}
         </>
+      )}
+
+      {selectedAlbum && (
+        <AlbumPreviewModal
+          album={selectedAlbum}
+          albumRequestState={requestStates[requestKey('deezer', 'album', selectedAlbum.id)]}
+          onAlbumStateChange={(sourceId, state) =>
+            setRequestStates(prev => ({
+              ...prev,
+              [requestKey('deezer', 'album', sourceId)]: state,
+            }))
+          }
+          onClose={() => setSelectedAlbum(null)}
+        />
       )}
     </div>
   );

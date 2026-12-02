@@ -2,6 +2,7 @@ import { describe, expect, it, beforeEach, vi } from 'vitest';
 import { getEngineUrl, setEngineUrl } from './api';
 import { useFrankentuneDislikesStore } from './dislikesStore';
 import { getOwnedTracks, getTotalTracks, isInLibrary, isPartialLibrary } from './types';
+import { buildRequestStateMap, isRequestLocked, requestKey, requestStateLabel } from './requestState';
 
 describe('Frankentune API & dislikes store', () => {
   beforeEach(() => {
@@ -45,5 +46,41 @@ describe('Frankentune API & dislikes store', () => {
     expect(isPartialLibrary({ in_library: 'in_library', partial: true })).toBe(false);
     expect(getOwnedTracks({ tracks_have: 3 })).toBe(3);
     expect(getTotalTracks({ tracks_total: 10 })).toBe(10);
+  });
+
+  it('maps request states and locks active/filed requests', () => {
+    expect(requestStateLabel('downloading')).toBe('Downloading');
+    expect(requestStateLabel('waiting_for_matcher')).toBe('Checking');
+    expect(isRequestLocked('queued')).toBe(true);
+    expect(isRequestLocked('downloading')).toBe(true);
+    expect(isRequestLocked('failed')).toBe(false);
+    expect(isRequestLocked('cancelled')).toBe(false);
+
+    const map = buildRequestStateMap([
+      {
+        id: 1,
+        kind: 'album',
+        source: 'deezer',
+        source_id: '123',
+        artist: 'A',
+        album: 'B',
+        state: 'downloading',
+        created_by: 'u',
+        created_at: '2026-12-01',
+      },
+      {
+        id: 2,
+        kind: 'album',
+        source: 'deezer',
+        source_id: '456',
+        artist: 'C',
+        album: 'D',
+        state: 'cancelled',
+        created_by: 'u',
+        created_at: '2026-12-01',
+      },
+    ]);
+    expect(map[requestKey('deezer', 'album', '123')]).toBe('downloading');
+    expect(map[requestKey('deezer', 'album', '456')]).toBeUndefined();
   });
 });

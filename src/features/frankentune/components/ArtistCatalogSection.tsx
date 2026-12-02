@@ -1,14 +1,22 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Check, Download, UserMinus, UserPlus } from 'lucide-react';
 import { showToast } from '@/lib/dom/toast';
-import { frankentuneFetch } from '../api';
+import { FrankentuneError, frankentuneFetch } from '../api';
+import {
+  buildRequestStateMap,
+  isRequestLocked,
+  requestKey,
+  requestStateLabel,
+} from '../requestState';
 import {
   getOwnedTracks,
   getTotalTracks,
   isInLibrary,
   isPartialLibrary,
   type CatalogSearchItem,
+  type FrankentuneRequest,
 } from '../types';
+import AlbumPreviewModal from './AlbumPreviewModal';
 import '../pages/FrankentunePage.css';
 
 interface Props {
@@ -29,51 +37,58 @@ export default function ArtistCatalogSection({ artistName }: Props) {
   const [error, setError] = useState<string | null>(null);
   const [filterMode, setFilterMode] = useState<'missing' | 'all'>('missing');
   const [sortMode, setSortMode] = useState<'popular' | 'newest'>('popular');
-  const [requestedIds, setRequestedIds] = useState<Record<string, boolean>>({});
-  const [busyId, setBusyId] = useState<string | null>(null);
+  const [requestStates, setRequestStates] = useState<Record<string, string>>({});
+  const [selectedAlbum, setSelectedAlbum] = useState<CatalogSearchItem | null>(null);
 
-  const loadCatalog = useCallback(async (name: string, sort: 'popular' | 'newest') => {
-    const trimmed = name.trim();
-    if (!trimmed) return;
-    setLoading(true);
-    setError(null);
-    try {
-      const searchRes = await frankentuneFetch<{ results?: CatalogSearchItem[] }>(
-        `/deezer/search?type=artist&q=${encodeURIComponent(trimmed)}&limit=5`,
-      );
-      const list = searchRes.results ?? [];
-      if (list.length === 0) {
-        setDeezerArtistId(null);
-        setAlbums([]);
+  const loadCatalog = useCallback(
+    async (name: string, sort: 'popular' | 'newest', curated: boolean) => {
+      const trimmed = name.trim();
+      if (!trimmed) return;
+      setLoading(true);
+      setError(null);
+      try {
+        const searchRes = await frankentuneFetch<{ results?: CatalogSearchItem[] }>(
+          `/deezer/search?type=artist&q=${encodeURIComponent(trimmed)}&limit=5`,
+        );
+        const list = searchRes.results ?? [];
+        if (list.length === 0) {
+          setDeezerArtistId(null);
+          setAlbums([]);
+          setLoading(false);
+          return;
+        }
+        const norm = trimmed.toLowerCase();
+        const matched =
+          list.find(a => (a.title ?? a.name ?? '').trim().toLowerCase() === norm) ?? list[0];
+        const id = Number(matched.id);
+        setDeezerArtistId(id);
+
+        const [overview, followStatus, myReqs] = await Promise.all([
+          frankentuneFetch<ArtistOverviewResponse>(
+            `/deezer/artists/${id}?curated=${curated ? 'true' : 'false'}&sort=${sort}`,
+          ),
+          frankentuneFetch<{ following?: boolean }>(`/follows/status/${id}`).catch(() => ({
+            following: false,
+          })),
+          frankentuneFetch<FrankentuneRequest[]>('/requests').catch(() => []),
+        ]);
+        setAlbums(Array.isArray(overview.albums) ? overview.albums : []);
+        setFollowing(Boolean(followStatus.following));
+        if (Array.isArray(myReqs)) {
+          setRequestStates(prev => ({ ...buildRequestStateMap(myReqs), ...prev }));
+        }
+      } catch (err) {
+        setError(err instanceof Error ? err.message : 'Engine unavailable');
+      } finally {
         setLoading(false);
-        return;
       }
-      const norm = trimmed.toLowerCase();
-      const matched =
-        list.find(a => (a.title ?? a.name ?? '').trim().toLowerCase() === norm) ?? list[0];
-      const id = Number(matched.id);
-      setDeezerArtistId(id);
-
-      const [overview, followStatus] = await Promise.all([
-        frankentuneFetch<ArtistOverviewResponse>(
-          `/deezer/artists/${id}?curated=true&sort=${sort}`,
-        ),
-        frankentuneFetch<{ following?: boolean }>(`/follows/status/${id}`).catch(() => ({
-          following: false,
-        })),
-      ]);
-      setAlbums(Array.isArray(overview.albums) ? overview.albums : []);
-      setFollowing(Boolean(followStatus.following));
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Engine unavailable');
-    } finally {
-      setLoading(false);
-    }
-  }, []);
+    },
+    [],
+  );
 
   useEffect(() => {
-    void loadCatalog(artistName, sortMode);
-  }, [artistName, sortMode, loadCatalog]);
+    void loadCatalog(artistName, sortMode, filterMode === 'missing');
+  }, [artistName, sortMode, filterMode, loadCatalog]);
 
   const handleToggleFollow = async () => {
     if (!deezerArtistId) return;
@@ -97,9 +112,10 @@ export default function ArtistCatalogSection({ artistName }: Props) {
 
   const handleGet = async (album: CatalogSearchItem) => {
     const key = String(album.id);
-    setBusyId(key);
+    const rKey = requestKey('deezer', 'album', key);
+    setRequestStates(prev => ({ ...prev, [rKey]: 'sending' }));
     try {
-      await frankentuneFetch('/requests', {
+      const res = await frankentuneFetch<{ state?: string }>('/requests', {
         method: 'POST',
         body: {
           kind: 'album',
@@ -107,27 +123,39 @@ export default function ArtistCatalogSection({ artistName }: Props) {
           source_id: key,
           artist: album.artist ?? artistName,
           album: album.title ?? album.album ?? '',
-          mode: 'missing',
+          mode: isPartialLibrary(album) ? 'missing' : 'full',
         },
       });
-      setRequestedIds(prev => ({ ...prev, [key]: true }));
+      setRequestStates(prev => ({ ...prev, [rKey]: res.state || 'queued' }));
       showToast(`Requested: ${album.title ?? key}`, 2400, 'success');
     } catch (err) {
-      showToast(err instanceof Error ? err.message : 'Request failed', 3000, 'error');
-    } finally {
-      setBusyId(null);
+      if (err instanceof FrankentuneError && err.status === 409) {
+        const st = (err.detail as { state?: string } | undefined)?.state || 'queued';
+        setRequestStates(prev => ({ ...prev, [rKey]: st }));
+      } else {
+        setRequestStates(prev => ({ ...prev, [rKey]: 'failed' }));
+        showToast(err instanceof Error ? err.message : 'Request failed', 3000, 'error');
+      }
     }
   };
 
-  const visibleAlbums = useMemo(() => {
-    if (filterMode === 'all') return albums;
-    return albums.filter(a => !isInLibrary(a));
-  }, [albums, filterMode]);
-
-  const missingCount = useMemo(
-    () => albums.filter(a => !isInLibrary(a)).length,
+  const missingAlbums = useMemo(
+    () =>
+      albums.filter(
+        a =>
+          !isInLibrary(a) &&
+          a.record_type !== 'single' &&
+          a.record_type !== 'compile',
+      ),
     [albums],
   );
+
+  const visibleAlbums = useMemo(() => {
+    if (filterMode === 'all') return albums;
+    return missingAlbums;
+  }, [albums, filterMode, missingAlbums]);
+
+  const missingCount = missingAlbums.length;
 
   if (!artistName.trim()) return null;
 
@@ -218,14 +246,30 @@ export default function ArtistCatalogSection({ artistName }: Props) {
           {visibleAlbums.map(album => {
             const key = String(album.id);
             const title = album.title ?? album.album ?? key;
-            const requested = Boolean(requestedIds[key]);
+            const rKey = requestKey('deezer', 'album', key);
+            const reqState = requestStates[rKey];
+            const locked = isRequestLocked(reqState);
             const year = album.release_date ? album.release_date.slice(0, 4) : '';
             const sub = [year, album.record_type].filter(Boolean).join(' · ');
             return (
               <div key={key} className="ft-card">
-                {album.cover && <img className="ft-cover" src={album.cover} alt="" loading="lazy" />}
+                {album.cover && (
+                  <img
+                    className="ft-cover ft-clickable"
+                    src={album.cover}
+                    alt=""
+                    loading="lazy"
+                    onClick={() => setSelectedAlbum(album)}
+                  />
+                )}
                 <div className="ft-card-body">
-                  <div className="ft-card-title" title={title}>{title}</div>
+                  <div
+                    className="ft-card-title ft-clickable"
+                    title={title}
+                    onClick={() => setSelectedAlbum(album)}
+                  >
+                    {title}
+                  </div>
                   {sub && <div className="ft-card-sub">{sub}</div>}
                   <div className="ft-card-actions">
                     {isInLibrary(album) ? (
@@ -238,12 +282,12 @@ export default function ArtistCatalogSection({ artistName }: Props) {
                     {!isInLibrary(album) && (
                       <button
                         type="button"
-                        className="btn btn-primary"
-                        disabled={busyId === key || requested}
+                        className={`btn ${locked ? 'btn-surface' : 'btn-primary'}`}
+                        disabled={locked}
                         onClick={() => void handleGet(album)}
                       >
-                        {requested ? <Check size={13} /> : <Download size={13} />}
-                        {requested ? 'Requested' : 'Get'}
+                        {locked ? <Check size={13} /> : <Download size={13} />}
+                        {reqState ? requestStateLabel(reqState) : 'Get'}
                       </button>
                     )}
                   </div>
@@ -252,6 +296,21 @@ export default function ArtistCatalogSection({ artistName }: Props) {
             );
           })}
         </div>
+      )}
+
+      {selectedAlbum && (
+        <AlbumPreviewModal
+          album={selectedAlbum}
+          artistFallback={artistName}
+          albumRequestState={requestStates[requestKey('deezer', 'album', selectedAlbum.id)]}
+          onAlbumStateChange={(sourceId, state) =>
+            setRequestStates(prev => ({
+              ...prev,
+              [requestKey('deezer', 'album', sourceId)]: state,
+            }))
+          }
+          onClose={() => setSelectedAlbum(null)}
+        />
       )}
     </section>
   );

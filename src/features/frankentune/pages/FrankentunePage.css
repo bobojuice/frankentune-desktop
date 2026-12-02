@@ -239,3 +239,49 @@
   font-size: 0.9rem;
   padding: 18px 0;
 }
+
+.ft-clickable {
+  cursor: pointer;
+}
+
+.ft-clickable:hover {
+  text-decoration: underline;
+}
+
+.ft-modal-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 1200;
+  background: rgba(10, 10, 18, 0.72);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 20px;
+}
+
+.ft-modal {
+  width: 100%;
+  max-width: 680px;
+  max-height: 82vh;
+  border-radius: 14px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: #1e1e2e;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  box-shadow: 0 20px 60px rgba(0, 0, 0, 0.5);
+}
+
+.ft-modal-header {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 16px 18px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.1);
+}
+
+.ft-modal-body {
+  padding: 14px 18px;
+  overflow-y: auto;
+  flex: 1;
+}
