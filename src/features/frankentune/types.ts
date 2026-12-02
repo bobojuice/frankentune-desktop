@@ -8,13 +8,35 @@ export interface FrankentuneSession {
   username: string;
 }
 
+export type LibraryState = 'in_library' | 'partial' | 'not_in_library';
+
 export interface LibraryBadge {
-  in_library?: boolean;
+  in_library?: LibraryState | boolean;
   partial?: boolean;
   owned_tracks?: number;
   total_tracks?: number;
+  tracks_have?: number;
+  tracks_total?: number;
   navidrome_album_id?: string | null;
   navidrome_artist_id?: string | null;
+}
+
+export function isInLibrary(item?: LibraryBadge | null): boolean {
+  if (!item) return false;
+  return item.in_library === 'in_library' || item.in_library === true;
+}
+
+export function isPartialLibrary(item?: LibraryBadge | null): boolean {
+  if (!item || isInLibrary(item)) return false;
+  return item.in_library === 'partial' || Boolean(item.partial);
+}
+
+export function getOwnedTracks(item?: LibraryBadge | null): number | undefined {
+  return item?.owned_tracks ?? item?.tracks_have;
+}
+
+export function getTotalTracks(item?: LibraryBadge | null): number | undefined {
+  return item?.total_tracks ?? item?.tracks_total;
 }
 
 export interface CatalogSearchItem extends LibraryBadge {

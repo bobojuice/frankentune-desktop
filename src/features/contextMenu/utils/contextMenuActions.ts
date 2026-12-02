@@ -33,6 +33,7 @@ export async function startRadio(
   if (seedTrack) {
     const state = usePlayerStore.getState();
     if (state.currentTrack && ownedEntityKey(state.currentTrack) === ownedEntityKey(seedTrack)) {
+      state.clearQueueExceptCurrent();
       if (!state.isPlaying) state.resume();
     } else {
       playTrack(seedTrack, [seedTrack]);

@@ -5,6 +5,7 @@ const mocks = vi.hoisted(() => ({
   getSimilarForServer: vi.fn(),
   getTopForServer: vi.fn(),
   enqueueRadio: vi.fn(),
+  clearQueueExceptCurrent: vi.fn(),
   resume: vi.fn(),
   setRadioArtistId: vi.fn(),
   buildDownloadUrlForServer: vi.fn(),
@@ -30,6 +31,7 @@ vi.mock('@/features/playback/store/playerStore', () => ({
     getState: () => ({
       ...mocks.state,
       enqueueRadio: mocks.enqueueRadio,
+      clearQueueExceptCurrent: mocks.clearQueueExceptCurrent,
       resume: mocks.resume,
       setRadioArtistId: mocks.setRadioArtistId,
     }),
@@ -93,6 +95,23 @@ describe('context-menu radio ownership', () => {
     expect(playTrack).toHaveBeenCalledWith(SEED, [SEED]);
     expect(mocks.getSimilarForServer).toHaveBeenCalledWith('srv-owner', 'artist-1');
     expect(mocks.getTopForServer).toHaveBeenCalledWith('srv-owner', 'Artist');
+    expect(mocks.enqueueRadio).toHaveBeenCalledWith(
+      [expect.objectContaining({ id: 'similar', serverId: 'srv-owner', radioAdded: true })],
+      'artist-1',
+      'srv-owner',
+    );
+  });
+
+  it('clears the rest of the queue when starting radio from the currently playing track', async () => {
+    mocks.state.currentTrack = SEED;
+    mocks.state.isPlaying = true;
+    mocks.getSimilarForServer.mockResolvedValue([{ id: 'similar', title: 'Similar', serverId: 'srv-owner' }]);
+    const playTrack = vi.fn();
+
+    await startRadio('artist-1', 'Artist', playTrack, SEED);
+
+    expect(mocks.clearQueueExceptCurrent).toHaveBeenCalledTimes(1);
+    expect(playTrack).not.toHaveBeenCalled();
     expect(mocks.enqueueRadio).toHaveBeenCalledWith(
       [expect.objectContaining({ id: 'similar', serverId: 'srv-owner', radioAdded: true })],
       'artist-1',

@@ -9,14 +9,17 @@ import {
   setEngineUrl,
 } from '../api';
 import { useFrankentuneDislikesStore } from '../dislikesStore';
-import type {
-  CatalogSearchItem,
-  FollowArtist,
-  FollowSuggestion,
-  FrankentuneRequest,
-  InboxItem,
-  SearchEntityType,
-  SearchTab,
+import {
+  getOwnedTracks,
+  isInLibrary,
+  isPartialLibrary,
+  type CatalogSearchItem,
+  type FollowArtist,
+  type FollowSuggestion,
+  type FrankentuneRequest,
+  type InboxItem,
+  type SearchEntityType,
+  type SearchTab,
 } from '../types';
 import './FrankentunePage.css';
 
@@ -355,10 +358,10 @@ export default function FrankentunePage() {
                     <div className="ft-card-title" title={title}>{title}</div>
                     {sub && <div className="ft-card-sub" title={sub}>{sub}</div>}
                     <div className="ft-card-actions">
-                      {item.in_library && <span className="ft-badge in-lib">In library</span>}
-                      {!item.in_library && item.partial && (
+                      {isInLibrary(item) && <span className="ft-badge in-lib">In library</span>}
+                      {isPartialLibrary(item) && (
                         <span className="ft-badge partial">
-                          Partly here{item.owned_tracks ? ` · ${item.owned_tracks}` : ''}
+                          Partly here{getOwnedTracks(item) ? ` · ${getOwnedTracks(item)}` : ''}
                         </span>
                       )}
                       {!isArtist && (

@@ -2,7 +2,13 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Check, Download, UserMinus, UserPlus } from 'lucide-react';
 import { showToast } from '@/lib/dom/toast';
 import { frankentuneFetch } from '../api';
-import type { CatalogSearchItem } from '../types';
+import {
+  getOwnedTracks,
+  getTotalTracks,
+  isInLibrary,
+  isPartialLibrary,
+  type CatalogSearchItem,
+} from '../types';
 import '../pages/FrankentunePage.css';
 
 interface Props {
@@ -115,11 +121,11 @@ export default function ArtistCatalogSection({ artistName }: Props) {
 
   const visibleAlbums = useMemo(() => {
     if (filterMode === 'all') return albums;
-    return albums.filter(a => !a.in_library);
+    return albums.filter(a => !isInLibrary(a));
   }, [albums, filterMode]);
 
   const missingCount = useMemo(
-    () => albums.filter(a => !a.in_library).length,
+    () => albums.filter(a => !isInLibrary(a)).length,
     [albums],
   );
 
@@ -222,14 +228,14 @@ export default function ArtistCatalogSection({ artistName }: Props) {
                   <div className="ft-card-title" title={title}>{title}</div>
                   {sub && <div className="ft-card-sub">{sub}</div>}
                   <div className="ft-card-actions">
-                    {album.in_library ? (
+                    {isInLibrary(album) ? (
                       <span className="ft-badge in-lib">In library</span>
-                    ) : album.partial ? (
+                    ) : isPartialLibrary(album) ? (
                       <span className="ft-badge partial">
-                        Partly here{album.owned_tracks ? ` · ${album.owned_tracks}${album.total_tracks ? ` of ${album.total_tracks}` : ''}` : ''}
+                        Partly here{getOwnedTracks(album) ? ` · ${getOwnedTracks(album)}${getTotalTracks(album) ? ` of ${getTotalTracks(album)}` : ''}` : ''}
                       </span>
                     ) : null}
-                    {!album.in_library && (
+                    {!isInLibrary(album) && (
                       <button
                         type="button"
                         className="btn btn-primary"

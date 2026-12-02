@@ -77,7 +77,7 @@ fn set_app_user_model_id() {
     use windows::Win32::UI::Shell::SetCurrentProcessExplicitAppUserModelID;
     // SAFETY: a Win32 call with a static wide string; errors are non-fatal.
     unsafe {
-        let _ = SetCurrentProcessExplicitAppUserModelID(w!("dev.psysonic.player"));
+        let _ = SetCurrentProcessExplicitAppUserModelID(w!("dev.bobojuice.frankentune"));
     }
 }
 
