@@ -1,5 +1,5 @@
 import { useTranslation } from 'react-i18next';
-import { Play, ListPlus, ListStart, Radio, Heart, ChevronRight, ChevronsRight, User, Disc3, ListMusic, Info, Sparkles, Star, Trash2, HeartCrack, Flame, Orbit as OrbitIcon } from 'lucide-react';
+import { Play, ListPlus, ListStart, Radio, Heart, ChevronRight, ChevronsRight, User, Disc3, ListMusic, Info, Sparkles, Star, Trash2, HeartCrack, Flame, Orbit as OrbitIcon, ThumbsDown } from 'lucide-react';
 import { useNavigateToAlbum } from '@/features/album';
 import { useNavigateToArtist } from '@/features/artist';
 import { resolveAlbum, resolveMediaServerId } from '@/features/offline';
@@ -22,6 +22,7 @@ import { playTimelineFromHere } from '@/features/playback';
 import { addSongsToBurnList } from '@/features/burner';
 import { useBurnMenuAvailable } from '@/features/contextMenu/hooks/useBurnMenuAvailable';
 import { useShowStarRatings } from '@/store/starRatings';
+import { useFrankentuneDislikesStore } from '@/features/frankentune';
 
 export default function SongContextItems(props: ContextMenuItemsProps) {
   const {
@@ -173,6 +174,19 @@ export default function SongContextItems(props: ContextMenuItemsProps) {
                   {isStarred(song.id, song.starred, song.serverId) ? t('contextMenu.unfavorite') : t('contextMenu.favorite')}
                 </div>
               )}
+              {(() => {
+                const disliked = useFrankentuneDislikesStore.getState().isDisliked('track', song.id);
+                return (
+                  <div className="context-menu-item" onClick={() => handleAction(() => {
+                    void useFrankentuneDislikesStore.getState().toggleDislike('track', song.id)
+                      .then(next => showToast(next ? 'Track disliked (synced)' : 'Track dislike removed', 2000, 'info'))
+                      .catch(() => showToast('Could not save dislike', 2500, 'error'));
+                  })}>
+                    <ThumbsDown size={14} />
+                    {disliked ? 'Remove track dislike' : 'Dislike track'}
+                  </div>
+                );
+              })()}
               {auth.enrichmentPrimaryId !== null && (() => {
                 const artists = structuredArtistNames(song.artists);
                 const loveArtist = firstArtistName(song.artist, artists);

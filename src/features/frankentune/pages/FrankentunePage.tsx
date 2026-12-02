@@ -1,0 +1,531 @@
+import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react';
+import { Download, RefreshCw, Search, UserPlus, UserMinus, X } from 'lucide-react';
+import { showToast } from '@/lib/dom/toast';
+import {
+  checkEngineHealth,
+  frankentuneFetch,
+  getEngineUrl,
+  setEngineUrl,
+} from '../api';
+import { useFrankentuneDislikesStore } from '../dislikesStore';
+import type {
+  CatalogSearchItem,
+  FollowArtist,
+  FollowSuggestion,
+  FrankentuneRequest,
+  InboxItem,
+  SearchEntityType,
+  SearchTab,
+} from '../types';
+import './FrankentunePage.css';
+
+type PageTab = 'search' | 'requests' | 'follows';
+
+const NINETY_DAYS_MS = 90 * 24 * 60 * 60 * 1000;
+
+function isRecentRelease(releaseDate?: string | null): boolean {
+  if (!releaseDate) return false;
+  const parsed = Date.parse(releaseDate);
+  if (Number.isNaN(parsed)) return false;
+  const age = Date.now() - parsed;
+  return age >= 0 && age <= NINETY_DAYS_MS;
+}
+
+export default function FrankentunePage() {
+  const [pageTab, setPageTab] = useState<PageTab>('search');
+  const [engineInput, setEngineInput] = useState(() => getEngineUrl());
+  const [health, setHealth] = useState<{ ok: boolean; version?: string; error?: string } | null>(null);
+
+  // Search & Get state
+  const [searchTab, setSearchTab] = useState<SearchTab>('deezer');
+  const [entityType, setEntityType] = useState<SearchEntityType>('album');
+  const [query, setQuery] = useState('');
+  const [searching, setSearching] = useState(false);
+  const [results, setResults] = useState<CatalogSearchItem[]>([]);
+  const [busyId, setBusyId] = useState<string | null>(null);
+
+  // Requests & Inbox state
+  const [requests, setRequests] = useState<FrankentuneRequest[]>([]);
+  const [inbox, setInbox] = useState<InboxItem[]>([]);
+  const [loadingReqs, setLoadingReqs] = useState(false);
+
+  // Follows state
+  const [follows, setFollows] = useState<FollowArtist[]>([]);
+  const [suggestions, setSuggestions] = useState<FollowSuggestion[]>([]);
+  const [loadingFollows, setLoadingFollows] = useState(false);
+
+  const loadDislikes = useFrankentuneDislikesStore(s => s.loadDislikes);
+
+  const refreshHealth = useCallback(async () => {
+    const res = await checkEngineHealth();
+    setHealth(res);
+  }, []);
+
+  const loadRequestsAndInbox = useCallback(async () => {
+    setLoadingReqs(true);
+    try {
+      const [reqs, inb] = await Promise.all([
+        frankentuneFetch<FrankentuneRequest[]>('/requests'),
+        frankentuneFetch<InboxItem[]>('/inbox'),
+      ]);
+      setRequests(Array.isArray(reqs) ? reqs : []);
+      setInbox(Array.isArray(inb) ? inb : []);
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Failed to load requests', 3000, 'error');
+    } finally {
+      setLoadingReqs(false);
+    }
+  }, []);
+
+  const loadFollows = useCallback(async () => {
+    setLoadingFollows(true);
+    try {
+      const [fList, sList] = await Promise.all([
+        frankentuneFetch<FollowArtist[]>('/follows'),
+        frankentuneFetch<FollowSuggestion[]>('/follows/suggestions'),
+      ]);
+      setFollows(Array.isArray(fList) ? fList : []);
+      setSuggestions(Array.isArray(sList) ? sList : []);
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Failed to load follows', 3000, 'error');
+    } finally {
+      setLoadingFollows(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    void refreshHealth();
+    void loadDislikes();
+  }, [refreshHealth, loadDislikes]);
+
+  useEffect(() => {
+    if (pageTab === 'requests') void loadRequestsAndInbox();
+    if (pageTab === 'follows') void loadFollows();
+  }, [pageTab, loadRequestsAndInbox, loadFollows]);
+
+  const handleSaveEngineUrl = async () => {
+    setEngineUrl(engineInput);
+    const res = await checkEngineHealth();
+    setHealth(res);
+    if (res.ok) showToast(`Connected to Frankentune Engine ${res.version ?? ''}`, 2200, 'success');
+    else showToast(`Engine check failed: ${res.error ?? 'unreachable'}`, 3000, 'error');
+  };
+
+  const handleSearch = async (e: FormEvent) => {
+    e.preventDefault();
+    const q = query.trim();
+    if (!q) return;
+    setSearching(true);
+    try {
+      let path = '';
+      if (searchTab === 'deezer') {
+        path = `/deezer/search?type=${entityType}&q=${encodeURIComponent(q)}&limit=20`;
+      } else if (searchTab === 'popular') {
+        const t = entityType === 'artist' ? 'album' : entityType;
+        path = `/search/popular?type=${t}&q=${encodeURIComponent(q)}&limit=20`;
+      } else if (searchTab === 'discovery') {
+        path = `/discovery/search?q=${encodeURIComponent(q)}`;
+      } else {
+        path = `/discogs/search?q=${encodeURIComponent(q)}`;
+      }
+      const data = await frankentuneFetch<{ results?: CatalogSearchItem[] } | CatalogSearchItem[]>(path);
+      const list = Array.isArray(data) ? data : (data.results ?? []);
+      setResults(list);
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Search failed', 3000, 'error');
+    } finally {
+      setSearching(false);
+    }
+  };
+
+  const handleRequestGet = async (item: CatalogSearchItem) => {
+    const key = String(item.id);
+    setBusyId(key);
+    try {
+      const kind = entityType === 'track' ? 'track' : 'album';
+      const source = searchTab === 'discogs' ? 'discogs' : 'deezer';
+      await frankentuneFetch('/requests', {
+        method: 'POST',
+        body: {
+          kind,
+          source,
+          source_id: String(item.id),
+          artist: item.artist ?? '',
+          album: item.title ?? item.album ?? item.name ?? '',
+          mode: 'missing',
+        },
+      });
+      showToast(`Requested: ${item.title ?? item.name ?? item.id}`, 2500, 'success');
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Request failed', 3000, 'error');
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const handleFollowArtist = async (artistId: number) => {
+    setBusyId(`follow-${artistId}`);
+    try {
+      await frankentuneFetch(`/follows/${artistId}`, { method: 'PUT', body: {} });
+      showToast('Artist followed', 2200, 'success');
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Follow failed', 3000, 'error');
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const handleUnfollow = async (artistId: number) => {
+    try {
+      await frankentuneFetch(`/follows/${artistId}`, { method: 'DELETE' });
+      setFollows(prev => prev.filter(f => f.artist_id !== artistId));
+      showToast('Unfollowed artist', 2000, 'info');
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Unfollow failed', 3000, 'error');
+    }
+  };
+
+  const handleCancelRequest = async (rid: number) => {
+    try {
+      await frankentuneFetch(`/requests/${rid}/advance`, {
+        method: 'POST',
+        body: { state: 'cancelled', note: 'Cancelled from desktop' },
+      });
+      await loadRequestsAndInbox();
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Cancel failed', 3000, 'error');
+    }
+  };
+
+  const handleAnswerInbox = async (iid: number, answer: string) => {
+    try {
+      await frankentuneFetch(`/inbox/${iid}/answer`, { method: 'POST', body: { answer } });
+      setInbox(prev => prev.filter(i => i.id !== iid));
+      showToast('Answer submitted', 2000, 'success');
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Failed to submit answer', 3000, 'error');
+    }
+  };
+
+  const handleSuggestionGet = async (albumId: number) => {
+    try {
+      await frankentuneFetch(`/follows/suggestions/${albumId}/get`, { method: 'POST' });
+      setSuggestions(prev => prev.filter(s => s.album_id !== albumId));
+      showToast('Added to Requests', 2200, 'success');
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Failed to request', 3000, 'error');
+    }
+  };
+
+  const handleSuggestionDismiss = async (albumId: number) => {
+    try {
+      await frankentuneFetch(`/follows/suggestions/${albumId}/dismiss`, { method: 'POST' });
+      setSuggestions(prev => prev.filter(s => s.album_id !== albumId));
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Dismiss failed', 3000, 'error');
+    }
+  };
+
+  const { newSuggestions, moreSuggestions } = useMemo(() => {
+    const recent: FollowSuggestion[] = [];
+    const older: FollowSuggestion[] = [];
+    for (const s of suggestions) {
+      if (isRecentRelease(s.release_date)) recent.push(s);
+      else older.push(s);
+    }
+    return { newSuggestions: recent, moreSuggestions: older };
+  }, [suggestions]);
+
+  return (
+    <div className="ft-page">
+      <div className="ft-header">
+        <div className="ft-title-group">
+          <h1>Frankentune</h1>
+          <p>Search &amp; Get releases, track requests, and manage followed artists</p>
+        </div>
+
+        <div className="ft-engine-bar">
+          <span className={`ft-status-dot ${health?.ok ? 'ok' : health ? 'err' : ''}`} />
+          <input
+            type="text"
+            value={engineInput}
+            onChange={e => setEngineInput(e.target.value)}
+            placeholder="http://192.168.1.122:9190"
+            aria-label="Frankentune Engine URL"
+          />
+          <button type="button" className="btn btn-surface" onClick={() => void handleSaveEngineUrl()}>
+            Connect
+          </button>
+        </div>
+      </div>
+
+      <div className="ft-tabs">
+        <button
+          type="button"
+          className={`ft-tab ${pageTab === 'search' ? 'active' : ''}`}
+          onClick={() => setPageTab('search')}
+        >
+          Get &amp; Search
+        </button>
+        <button
+          type="button"
+          className={`ft-tab ${pageTab === 'requests' ? 'active' : ''}`}
+          onClick={() => setPageTab('requests')}
+        >
+          Requests &amp; Inbox
+        </button>
+        <button
+          type="button"
+          className={`ft-tab ${pageTab === 'follows' ? 'active' : ''}`}
+          onClick={() => setPageTab('follows')}
+        >
+          Follows
+        </button>
+      </div>
+
+      {pageTab === 'search' && (
+        <>
+          <div className="ft-search-controls">
+            <form className="ft-search-form" onSubmit={e => void handleSearch(e)}>
+              <input
+                type="text"
+                value={query}
+                onChange={e => setQuery(e.target.value)}
+                placeholder="Search artist, album, or track..."
+              />
+              <button type="submit" className="btn btn-primary" disabled={searching}>
+                <Search size={15} />
+                {searching ? 'Searching...' : 'Search'}
+              </button>
+            </form>
+
+            <div className="ft-pill-row">
+              {(['deezer', 'popular', 'discovery', 'discogs'] as SearchTab[]).map(tab => (
+                <button
+                  key={tab}
+                  type="button"
+                  className={`ft-pill ${searchTab === tab ? 'active' : ''}`}
+                  onClick={() => setSearchTab(tab)}
+                >
+                  {tab.charAt(0).toUpperCase() + tab.slice(1)}
+                </button>
+              ))}
+            </div>
+
+            {(searchTab === 'deezer' || searchTab === 'popular') && (
+              <div className="ft-pill-row">
+                {(['album', 'track', ...(searchTab === 'deezer' ? ['artist'] : [])] as SearchEntityType[]).map(t => (
+                  <button
+                    key={t}
+                    type="button"
+                    className={`ft-pill ${entityType === t ? 'active' : ''}`}
+                    onClick={() => setEntityType(t)}
+                  >
+                    {t.charAt(0).toUpperCase() + t.slice(1)}
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+
+          <div className="ft-grid">
+            {results.map(item => {
+              const title = item.title ?? item.name ?? item.album ?? String(item.id);
+              const sub = item.artist ?? (item.year ? String(item.year) : '');
+              const isArtist = entityType === 'artist' && searchTab === 'deezer';
+              return (
+                <div key={`${searchTab}-${item.id}`} className="ft-card">
+                  {item.cover && <img className="ft-cover" src={item.cover} alt="" loading="lazy" />}
+                  <div className="ft-card-body">
+                    <div className="ft-card-title" title={title}>{title}</div>
+                    {sub && <div className="ft-card-sub" title={sub}>{sub}</div>}
+                    <div className="ft-card-actions">
+                      {item.in_library && <span className="ft-badge in-lib">In library</span>}
+                      {!item.in_library && item.partial && (
+                        <span className="ft-badge partial">
+                          Partly here{item.owned_tracks ? ` · ${item.owned_tracks}` : ''}
+                        </span>
+                      )}
+                      {!isArtist && (
+                        <button
+                          type="button"
+                          className="btn btn-primary"
+                          disabled={busyId === String(item.id)}
+                          onClick={() => void handleRequestGet(item)}
+                        >
+                          <Download size={13} /> Get
+                        </button>
+                      )}
+                      {(isArtist || item.artist_id) && (
+                        <button
+                          type="button"
+                          className="btn btn-surface"
+                          disabled={busyId === `follow-${isArtist ? item.id : item.artist_id}`}
+                          onClick={() => void handleFollowArtist(Number(isArtist ? item.id : item.artist_id))}
+                        >
+                          <UserPlus size={13} /> Follow
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+          {!searching && results.length === 0 && (
+            <div className="ft-empty">Search Deezer, Popular, Discovery, or Discogs to get music.</div>
+          )}
+        </>
+      )}
+
+      {pageTab === 'requests' && (
+        <>
+          <div className="ft-card-actions">
+            <button type="button" className="btn btn-surface" onClick={() => void loadRequestsAndInbox()} disabled={loadingReqs}>
+              <RefreshCw size={14} /> Refresh
+            </button>
+          </div>
+
+          {inbox.length > 0 && (
+            <>
+              <div className="ft-section-title">Inbox ({inbox.length})</div>
+              <div className="ft-list">
+                {inbox.map(item => (
+                  <div key={item.id} className="ft-row">
+                    <div className="ft-row-info">
+                      <div className="ft-card-title">{item.prompt}</div>
+                      <div className="ft-card-sub">{item.kind} · {item.state}</div>
+                    </div>
+                    <div className="ft-card-actions">
+                      {(item.options ?? ['yes', 'no']).map(opt => (
+                        <button
+                          key={opt}
+                          type="button"
+                          className="btn btn-primary"
+                          onClick={() => void handleAnswerInbox(item.id, opt)}
+                        >
+                          {opt}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </>
+          )}
+
+          <div className="ft-section-title">Requests ({requests.length})</div>
+          <div className="ft-list">
+            {requests.map(req => (
+              <div key={req.id} className="ft-row">
+                <div className="ft-row-info">
+                  <div className="ft-card-title">
+                    {req.artist ? `${req.artist} — ` : ''}{req.album || req.title || req.source_id}
+                  </div>
+                  <div className="ft-card-sub">
+                    #{req.id} · {req.source} · {req.kind} {req.last_note ? `· ${req.last_note}` : ''}
+                  </div>
+                </div>
+                <div className="ft-card-actions">
+                  <span className="ft-badge">{req.state}</span>
+                  {req.state !== 'filed' && req.state !== 'cancelled' && (
+                    <button
+                      type="button"
+                      className="btn btn-surface"
+                      onClick={() => void handleCancelRequest(req.id)}
+                    >
+                      <X size={13} /> Cancel
+                    </button>
+                  )}
+                </div>
+              </div>
+            ))}
+            {!loadingReqs && requests.length === 0 && (
+              <div className="ft-empty">No requests yet.</div>
+            )}
+          </div>
+        </>
+      )}
+
+      {pageTab === 'follows' && (
+        <>
+          <div className="ft-card-actions">
+            <button type="button" className="btn btn-surface" onClick={() => void loadFollows()} disabled={loadingFollows}>
+              <RefreshCw size={14} /> Refresh
+            </button>
+          </div>
+
+          <div className="ft-section-title">New (last 90 days) · {newSuggestions.length}</div>
+          <div className="ft-list">
+            {newSuggestions.map(s => (
+              <div key={s.album_id} className="ft-row">
+                <div className="ft-row-info">
+                  <div className="ft-card-title">{s.title}</div>
+                  <div className="ft-card-sub">{s.release_date ?? 'Undated'} · {s.record_type ?? 'release'}</div>
+                </div>
+                <div className="ft-card-actions">
+                  <button type="button" className="btn btn-primary" onClick={() => void handleSuggestionGet(s.album_id)}>
+                    <Download size={13} /> Get
+                  </button>
+                  <button type="button" className="btn btn-surface" onClick={() => void handleSuggestionDismiss(s.album_id)}>
+                    Dismiss
+                  </button>
+                </div>
+              </div>
+            ))}
+            {newSuggestions.length === 0 && <div className="ft-empty">No new releases in the last 90 days.</div>}
+          </div>
+
+          {moreSuggestions.length > 0 && (
+            <>
+              <div className="ft-section-title">More · {moreSuggestions.length}</div>
+              <div className="ft-list">
+                {moreSuggestions.map(s => (
+                  <div key={s.album_id} className="ft-row">
+                    <div className="ft-row-info">
+                      <div className="ft-card-title">{s.title}</div>
+                      <div className="ft-card-sub">{s.release_date ?? 'Undated'} · {s.record_type ?? 'release'}</div>
+                    </div>
+                    <div className="ft-card-actions">
+                      <button type="button" className="btn btn-primary" onClick={() => void handleSuggestionGet(s.album_id)}>
+                        <Download size={13} /> Get
+                      </button>
+                      <button type="button" className="btn btn-surface" onClick={() => void handleSuggestionDismiss(s.album_id)}>
+                        Dismiss
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </>
+          )}
+
+          <div className="ft-section-title">Followed Artists ({follows.length})</div>
+          <div className="ft-grid">
+            {follows.map(f => (
+              <div key={f.artist_id} className="ft-card">
+                {f.picture && <img className="ft-cover" src={f.picture} alt="" loading="lazy" />}
+                <div className="ft-card-body">
+                  <div className="ft-card-title">{f.artist_name}</div>
+                  <div className="ft-card-sub">ID {f.artist_id}</div>
+                  <div className="ft-card-actions">
+                    <button
+                      type="button"
+                      className="btn btn-surface"
+                      onClick={() => void handleUnfollow(f.artist_id)}
+                    >
+                      <UserMinus size={13} /> Unfollow
+                    </button>
+                  </div>
+                </div>
+              </div>
+            ))}
+          </div>
+          {!loadingFollows && follows.length === 0 && (
+            <div className="ft-empty">You are not following any artists yet.</div>
+          )}
+        </>
+      )}
+    </div>
+  );
+}

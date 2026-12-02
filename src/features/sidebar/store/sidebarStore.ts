@@ -13,6 +13,7 @@ export const CONSERVED_SIDEBAR_NAV_IDS = new Set<string>(['losslessAlbums']);
 // Fixed items (nowPlaying, settings, offline) are not listed here.
 export const DEFAULT_SIDEBAR_ITEMS: SidebarItemConfig[] = [
   { id: 'mainstage',     visible: true },
+  { id: 'frankentune',   visible: true },
   { id: 'newReleases',   visible: true },
   { id: 'allAlbums',     visible: true },
   { id: 'tracks',        visible: true },

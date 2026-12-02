@@ -48,6 +48,7 @@ const GenreDetail = lazy(() => import('@/features/genre/pages/GenreDetail'));
 const Moods = lazy(() => import('@/features/mood/pages/Moods'));
 const MoodDetail = lazy(() =>import('@/features/mood/pages/MoodDetail'));
 const Shared = lazy(() => import('@/features/share/pages/Shared'));
+const FrankentunePage = lazy(() => import('@/features/frankentune/pages/FrankentunePage'));
 
 /**
  * Index route ("/") = Mainstage. When the user has hidden Mainstage from the
@@ -132,6 +133,7 @@ export default function AppRoutes() {
       <Route path="/folders" element={<FolderBrowser />} />
       <Route path="/device-sync" element={<DeviceSync />} />
       <Route path="/burn" element={<Burner />} />
+      <Route path="/frankentune" element={<FrankentunePage />} />
       <Route path="/__benchmark-transition" element={null} />
     </Routes>
     </Profiler>

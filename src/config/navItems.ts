@@ -3,7 +3,7 @@ import {
   Disc3, Users, Music4, Radio, Heart, BarChart3,
   HelpCircle, Tags, Smile, ListMusic, Cast, TrendingUp,
   FolderOpen, HardDriveUpload, Wand2, Shuffle, Dices, Sparkles,
-  AudioLines, Feather, Gem, Flame, Share2, Disc,
+  AudioLines, Feather, Gem, Flame, Share2, Disc, Download,
 } from 'lucide-react';
 
 export interface NavItemMeta {
@@ -17,6 +17,7 @@ export interface NavItemMeta {
 // All configurable nav items — order and visibility controlled by sidebarStore.
 export const ALL_NAV_ITEMS: Record<string, NavItemMeta> = {
   mainstage:    { icon: Disc3,          labelKey: 'sidebar.mainstage',    to: '/',              section: 'library' },
+  frankentune:  { icon: Download,       labelKey: 'sidebar.frankentune',  defaultLabel: 'Frankentune', to: '/frankentune', section: 'library' },
   newReleases:  { icon: Radio,          labelKey: 'sidebar.newReleases',  to: '/new-releases',  section: 'library' },
   allAlbums:    { icon: Music4,         labelKey: 'sidebar.allAlbums',    to: '/albums',        section: 'library' },
   tracks:       { icon: AudioLines,     labelKey: 'sidebar.tracks',       to: '/tracks',        section: 'library' },

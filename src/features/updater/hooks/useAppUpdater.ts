@@ -50,7 +50,7 @@ export function useAppUpdater() {
         assets = [];
         setFlatpakBranch(info.branch);
       } else {
-        const res = await fetch('https://api.github.com/repos/Psysonic/psysonic/releases/latest');
+        const res = await fetch('https://api.github.com/repos/bobojuice/frankentune-desktop/releases/latest');
         if (!res.ok) return;
         const data = await res.json();
         tag = data.tag_name ?? '';
@@ -64,10 +64,6 @@ export function useAppUpdater() {
         if (!isNewerRelease(version, currentVersion)) return;
         const skipped = localStorage.getItem(SKIP_KEY);
         if (skipped === version) return;
-        // Windows updates go through WinGet moderation; hold the notice until
-        // the release clears the moderation window so users aren't pointed at a
-        // version WinGet hasn't published yet. macOS/Linux use other channels.
-        if (IS_WINDOWS && isWithinModerationWindow(publishedAt, Date.now())) return;
       }
       setDismissed(false);
       setDlState('idle');

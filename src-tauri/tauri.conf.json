@@ -1,8 +1,8 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "Psysonic",
-  "version": "1.57.0-dev",
-  "identifier": "dev.psysonic.player",
+  "productName": "Frankentune",
+  "version": "1.57.0",
+  "identifier": "dev.bobojuice.frankentune",
   "build": {
     "beforeDevCommand": "npm run dev",
     "devUrl": "http://localhost:1420",
@@ -13,7 +13,7 @@
     "withGlobalTauri": false,
     "windows": [
       {
-        "title": "Psysonic",
+        "title": "Frankentune",
         "width": 1280,
         "height": 800,
         "minWidth": 520,
@@ -42,9 +42,9 @@
   },
   "plugins": {
     "updater": {
-      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDhCNzk5MUNCRDQ4N0UwODgKUldTSTRJZlV5NUY1aThucWM3RTh4ZmpwblR1amh4R2lER3NjZDgrQTQwVGNFaWFtVStsUVBhYzkK",
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IEVEMzlBQzE4QjU3RTNGNEIKUldSTFAzNjFHS3c1N2ZPRXFlRDJUQzA4c3p5bFJRUWU2R25GN3A1THA1SlNVUHVKUW1sMmFva1YK",
       "endpoints": [
-        "https://github.com/Psysonic/psysonic/releases/latest/download/latest.json"
+        "https://github.com/bobojuice/frankentune-desktop/releases/latest/download/latest.json"
       ],
       "windows": {
         "installMode": "passive",
