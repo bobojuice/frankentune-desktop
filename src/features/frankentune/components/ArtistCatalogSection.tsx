@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { Check, Download, UserMinus, UserPlus } from 'lucide-react';
+import { ArrowUpDown, Check, Download, UserMinus, UserPlus } from 'lucide-react';
 import { showToast } from '@/lib/dom/toast';
 import { FrankentuneError, frankentuneFetch } from '../api';
 import {
@@ -36,12 +36,13 @@ export default function ArtistCatalogSection({ artistName }: Props) {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [filterMode, setFilterMode] = useState<'missing' | 'all'>('missing');
-  const [sortMode, setSortMode] = useState<'popular' | 'newest'>('popular');
+  const [sortMode, setSortMode] = useState<'popular' | 'newest' | 'oldest'>('popular');
   const [requestStates, setRequestStates] = useState<Record<string, string>>({});
   const [selectedAlbum, setSelectedAlbum] = useState<CatalogSearchItem | null>(null);
+  const [getAllProgress, setGetAllProgress] = useState<{ done: number; total: number } | null>(null);
 
   const loadCatalog = useCallback(
-    async (name: string, sort: 'popular' | 'newest', curated: boolean) => {
+    async (name: string, curated: boolean) => {
       const trimmed = name.trim();
       if (!trimmed) return;
       setLoading(true);
@@ -65,7 +66,7 @@ export default function ArtistCatalogSection({ artistName }: Props) {
 
         const [overview, followStatus, myReqs] = await Promise.all([
           frankentuneFetch<ArtistOverviewResponse>(
-            `/deezer/artists/${id}?curated=${curated ? 'true' : 'false'}&sort=${sort}`,
+            `/deezer/artists/${id}?curated=${curated ? 'true' : 'false'}&sort=popular`,
           ),
           frankentuneFetch<{ following?: boolean }>(`/follows/status/${id}`).catch(() => ({
             following: false,
@@ -87,8 +88,8 @@ export default function ArtistCatalogSection({ artistName }: Props) {
   );
 
   useEffect(() => {
-    void loadCatalog(artistName, sortMode, filterMode === 'missing');
-  }, [artistName, sortMode, filterMode, loadCatalog]);
+    void loadCatalog(artistName, filterMode === 'missing');
+  }, [artistName, filterMode, loadCatalog]);
 
   const handleToggleFollow = async () => {
     if (!deezerArtistId) return;
@@ -150,10 +151,93 @@ export default function ArtistCatalogSection({ artistName }: Props) {
     [albums],
   );
 
+  const unrequestedMissing = useMemo(
+    () =>
+      missingAlbums.filter(
+        a => !isRequestLocked(requestStates[requestKey('deezer', 'album', a.id)]),
+      ),
+    [missingAlbums, requestStates],
+  );
+
+  const handleGetAll = async () => {
+    if (getAllProgress || unrequestedMissing.length === 0) return;
+    const queue = [...unrequestedMissing];
+    setGetAllProgress({ done: 0, total: queue.length });
+    let requested = 0;
+    for (let i = 0; i < queue.length; i++) {
+      const album = queue[i];
+      const key = String(album.id);
+      const rKey = requestKey('deezer', 'album', key);
+      setRequestStates(prev => ({ ...prev, [rKey]: 'sending' }));
+      try {
+        const res = await frankentuneFetch<{ state?: string }>('/requests', {
+          method: 'POST',
+          body: {
+            kind: 'album',
+            source: 'deezer',
+            source_id: key,
+            artist: album.artist ?? artistName,
+            album: album.title ?? album.album ?? '',
+            mode: isPartialLibrary(album) ? 'missing' : 'full',
+          },
+        });
+        setRequestStates(prev => ({ ...prev, [rKey]: res.state || 'queued' }));
+        requested += 1;
+      } catch (err) {
+        if (err instanceof FrankentuneError && err.status === 409) {
+          const st = (err.detail as { state?: string } | undefined)?.state || 'queued';
+          setRequestStates(prev => ({ ...prev, [rKey]: st }));
+        } else {
+          setRequestStates(prev => ({ ...prev, [rKey]: 'failed' }));
+        }
+      }
+      setGetAllProgress({ done: i + 1, total: queue.length });
+    }
+    setGetAllProgress(null);
+    showToast(`Requested ${requested} of ${queue.length} missing releases`, 2800, 'success');
+  };
+
   const visibleAlbums = useMemo(() => {
-    if (filterMode === 'all') return albums;
-    return missingAlbums;
-  }, [albums, filterMode, missingAlbums]);
+    const base = filterMode === 'all' ? [...albums] : [...missingAlbums];
+    const dateKey = (a: CatalogSearchItem) => (a.release_date || '').slice(0, 10);
+    if (sortMode === 'newest') {
+      base.sort((a, b) => {
+        const da = dateKey(a);
+        const db = dateKey(b);
+        if (!da && !db) return 0;
+        if (!da) return 1;
+        if (!db) return -1;
+        return db.localeCompare(da);
+      });
+    } else if (sortMode === 'oldest') {
+      base.sort((a, b) => {
+        const da = dateKey(a);
+        const db = dateKey(b);
+        if (!da && !db) return 0;
+        if (!da) return 1;
+        if (!db) return -1;
+        return da.localeCompare(db);
+      });
+    } else {
+      base.sort((a, b) => {
+        const la = a.listens ?? 0;
+        const lb = b.listens ?? 0;
+        if (lb !== la) return lb - la;
+        const fa = a.fans ?? 0;
+        const fb = b.fans ?? 0;
+        if (fb !== fa) return fb - fa;
+        return dateKey(b).localeCompare(dateKey(a));
+      });
+    }
+    return base;
+  }, [albums, filterMode, missingAlbums, sortMode]);
+
+  const cycleSortMode = () => {
+    setSortMode(prev => (prev === 'popular' ? 'newest' : prev === 'newest' ? 'oldest' : 'popular'));
+  };
+
+  const sortLabel =
+    sortMode === 'popular' ? 'Popular' : sortMode === 'newest' ? 'Newest' : 'Oldest';
 
   const missingCount = missingAlbums.length;
 
@@ -183,6 +267,19 @@ export default function ArtistCatalogSection({ artistName }: Props) {
         </div>
 
         <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', flexWrap: 'wrap' }}>
+          {!loading && unrequestedMissing.length > 0 && (
+            <button
+              type="button"
+              className="btn btn-primary"
+              disabled={Boolean(getAllProgress)}
+              onClick={() => void handleGetAll()}
+            >
+              <Download size={14} />
+              {getAllProgress
+                ? `Getting ${getAllProgress.done}/${getAllProgress.total}…`
+                : `Get All (${unrequestedMissing.length})`}
+            </button>
+          )}
           {deezerArtistId && (
             <button
               type="button"
@@ -210,22 +307,16 @@ export default function ArtistCatalogSection({ artistName }: Props) {
               All
             </button>
           </div>
-          <div className="ft-pill-row">
-            <button
-              type="button"
-              className={`ft-pill ${sortMode === 'popular' ? 'active' : ''}`}
-              onClick={() => setSortMode('popular')}
-            >
-              Popular
-            </button>
-            <button
-              type="button"
-              className={`ft-pill ${sortMode === 'newest' ? 'active' : ''}`}
-              onClick={() => setSortMode('newest')}
-            >
-              Newest
-            </button>
-          </div>
+          <button
+            type="button"
+            className="ft-pill active"
+            onClick={cycleSortMode}
+            title="Cycle sort order: Popular → Newest → Oldest"
+            style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}
+          >
+            <ArrowUpDown size={12} />
+            Sort: {sortLabel}
+          </button>
         </div>
       </div>
 

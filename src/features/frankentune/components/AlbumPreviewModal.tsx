@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { Check, Download, Play, Square, X } from 'lucide-react';
 import { showToast } from '@/lib/dom/toast';
 import { FrankentuneError, frankentuneFetch } from '../api';
@@ -45,6 +46,10 @@ export default function AlbumPreviewModal({
   const [localAlbumState, setLocalAlbumState] = useState<string | undefined>(albumRequestState);
   const [trackStates, setTrackStates] = useState<Record<string, string>>({});
   const [playingTrackId, setPlayingTrackId] = useState<string | null>(null);
+  const [previewProgress, setPreviewProgress] = useState<{ current: number; duration: number }>({
+    current: 0,
+    duration: 30,
+  });
   const audioRef = useRef<HTMLAudioElement | null>(null);
 
   useEffect(() => {
@@ -91,11 +96,34 @@ export default function AlbumPreviewModal({
     }
     stopPreview();
     const audio = new Audio(url);
+    audio.onloadedmetadata = () => {
+      const dur = Number.isFinite(audio.duration) && audio.duration > 0 ? audio.duration : 30;
+      const startAt = dur >= 20 ? 8 : Math.floor(dur * 0.25);
+      if (startAt > 0 && startAt < dur - 2) {
+        try {
+          audio.currentTime = startAt;
+        } catch {
+          // ignore if browser blocks seek before play
+        }
+      }
+      setPreviewProgress({ current: audio.currentTime, duration: dur });
+    };
+    audio.ontimeupdate = () => {
+      const dur = Number.isFinite(audio.duration) && audio.duration > 0 ? audio.duration : 30;
+      setPreviewProgress({ current: audio.currentTime, duration: dur });
+    };
     audio.onended = () => setPlayingTrackId(null);
     audio.onerror = () => setPlayingTrackId(null);
     audioRef.current = audio;
     setPlayingTrackId(trackId);
+    setPreviewProgress({ current: 0, duration: 30 });
     void audio.play().catch(() => setPlayingTrackId(null));
+  };
+
+  const seekPreview = (seconds: number) => {
+    if (!audioRef.current) return;
+    audioRef.current.currentTime = seconds;
+    setPreviewProgress(prev => ({ ...prev, current: seconds }));
   };
 
   const activeAlbum = detail?.album ?? album;
@@ -170,7 +198,7 @@ export default function AlbumPreviewModal({
     .filter(Boolean)
     .join(' · ');
 
-  return (
+  const modalContent = (
     <div className="ft-modal-backdrop" onClick={onClose} role="dialog" aria-modal="true">
       <div className="ft-modal" onClick={e => e.stopPropagation()}>
         <div className="ft-modal-header">
@@ -222,6 +250,22 @@ export default function AlbumPreviewModal({
                         <div className="ft-card-sub">
                           {[tr.artist, formatDuration(tr.duration)].filter(Boolean).join(' · ')}
                         </div>
+                        {isPlaying && (
+                          <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginTop: 4 }}>
+                            <input
+                              type="range"
+                              min={0}
+                              max={Math.max(1, Math.floor(previewProgress.duration))}
+                              value={Math.floor(previewProgress.current)}
+                              onChange={e => seekPreview(Number(e.target.value))}
+                              style={{ flex: 1, accentColor: '#34d399', cursor: 'pointer' }}
+                              aria-label="Preview position"
+                            />
+                            <span style={{ fontSize: '0.72rem', opacity: 0.7, whiteSpace: 'nowrap' }}>
+                              {formatDuration(previewProgress.current) || '0:00'} / {formatDuration(previewProgress.duration)}
+                            </span>
+                          </div>
+                        )}
                       </div>
                     </div>
                     <div className="ft-card-actions" style={{ marginTop: 0 }}>
@@ -258,4 +302,6 @@ export default function AlbumPreviewModal({
       </div>
     </div>
   );
+
+  return typeof document !== 'undefined' ? createPortal(modalContent, document.body) : modalContent;
 }

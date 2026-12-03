@@ -52,6 +52,9 @@ export interface CatalogSearchItem extends LibraryBadge {
   nb_tracks?: number;
   year?: string | number;
   source?: string;
+  listens?: number | null;
+  fans?: number | null;
+  preview?: string | null;
 }
 
 export interface FrankentuneRequest {

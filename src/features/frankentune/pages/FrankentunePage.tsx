@@ -1,6 +1,7 @@
-import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
+import { createPortal } from 'react-dom';
 import { useSearchParams } from 'react-router';
-import { Check, Download, RefreshCw, Search, UserPlus, UserMinus, X } from 'lucide-react';
+import { Check, Download, Play, RefreshCw, Search, Square, UserPlus, UserMinus, X } from 'lucide-react';
 import { showToast } from '@/lib/dom/toast';
 import {
   checkEngineHealth,
@@ -17,6 +18,7 @@ import {
   requestStateLabel,
 } from '../requestState';
 import AlbumPreviewModal from '../components/AlbumPreviewModal';
+import ArtistCatalogSection from '../components/ArtistCatalogSection';
 import {
   getOwnedTracks,
   isInLibrary,
@@ -59,6 +61,9 @@ export default function FrankentunePage() {
   const [busyId, setBusyId] = useState<string | null>(null);
   const [requestStates, setRequestStates] = useState<Record<string, string>>({});
   const [selectedAlbum, setSelectedAlbum] = useState<CatalogSearchItem | null>(null);
+  const [selectedArtistName, setSelectedArtistName] = useState<string | null>(null);
+  const [playingTrackId, setPlayingTrackId] = useState<string | null>(null);
+  const previewAudioRef = useRef<HTMLAudioElement | null>(null);
 
   // Requests & Inbox state
   const [requests, setRequests] = useState<FrankentuneRequest[]>([]);
@@ -172,6 +177,62 @@ export default function FrankentunePage() {
   const handleSearch = async (e: FormEvent) => {
     e.preventDefault();
     await runSearch(query, searchTab, entityType);
+  };
+
+  const handleSelectSearchTab = (tab: SearchTab) => {
+    const nextType: SearchEntityType =
+      tab !== 'deezer' && entityType === 'artist' ? 'album' : entityType;
+    setSearchTab(tab);
+    if (nextType !== entityType) setEntityType(nextType);
+    if (query.trim()) {
+      void runSearch(query, tab, nextType);
+    } else {
+      setResults([]);
+    }
+  };
+
+  const handleSelectEntityType = (nextType: SearchEntityType) => {
+    setEntityType(nextType);
+    if (query.trim()) {
+      void runSearch(query, searchTab, nextType);
+    } else {
+      setResults([]);
+    }
+  };
+
+  useEffect(() => {
+    return () => {
+      previewAudioRef.current?.pause();
+      previewAudioRef.current = null;
+    };
+  }, []);
+
+  const toggleTrackPreview = (trackId: string, previewUrl?: string | null) => {
+    if (!previewUrl) return;
+    if (playingTrackId === trackId) {
+      previewAudioRef.current?.pause();
+      previewAudioRef.current = null;
+      setPlayingTrackId(null);
+      return;
+    }
+    previewAudioRef.current?.pause();
+    const audio = new Audio(previewUrl);
+    audio.onloadedmetadata = () => {
+      const dur = Number.isFinite(audio.duration) && audio.duration > 0 ? audio.duration : 30;
+      const startAt = dur >= 20 ? 8 : Math.floor(dur * 0.25);
+      if (startAt > 0 && startAt < dur - 2) {
+        try {
+          audio.currentTime = startAt;
+        } catch {
+          // ignore
+        }
+      }
+    };
+    audio.onended = () => setPlayingTrackId(null);
+    audio.onerror = () => setPlayingTrackId(null);
+    previewAudioRef.current = audio;
+    setPlayingTrackId(trackId);
+    void audio.play().catch(() => setPlayingTrackId(null));
   };
 
   const handleRequestGet = async (item: CatalogSearchItem) => {
@@ -355,7 +416,7 @@ export default function FrankentunePage() {
                   key={tab}
                   type="button"
                   className={`ft-pill ${searchTab === tab ? 'active' : ''}`}
-                  onClick={() => setSearchTab(tab)}
+                  onClick={() => handleSelectSearchTab(tab)}
                 >
                   {tab.charAt(0).toUpperCase() + tab.slice(1)}
                 </button>
@@ -369,7 +430,7 @@ export default function FrankentunePage() {
                     key={t}
                     type="button"
                     className={`ft-pill ${entityType === t ? 'active' : ''}`}
-                    onClick={() => setEntityType(t)}
+                    onClick={() => handleSelectEntityType(t)}
                   >
                     {t.charAt(0).toUpperCase() + t.slice(1)}
                   </button>
@@ -387,23 +448,32 @@ export default function FrankentunePage() {
               const source = searchTab === 'discogs' ? 'discogs' : 'deezer';
               const reqState = requestStates[requestKey(source, kind, item.id)];
               const locked = isRequestLocked(reqState);
-              const canPreviewAlbum = searchTab === 'deezer' && entityType === 'album';
+              const canPreviewAlbum =
+                (searchTab === 'deezer' || searchTab === 'popular') && entityType === 'album';
+              const canOpenArtist = isArtist && Boolean(title);
+              const clickable = canPreviewAlbum || canOpenArtist;
+              const handleCardClick = canPreviewAlbum
+                ? () => setSelectedAlbum(item)
+                : canOpenArtist
+                  ? () => setSelectedArtistName(title)
+                  : undefined;
+              const isTrackPreviewPlaying = playingTrackId === String(item.id);
               return (
                 <div key={`${searchTab}-${item.id}`} className="ft-card">
                   {item.cover && (
                     <img
-                      className={`ft-cover${canPreviewAlbum ? ' ft-clickable' : ''}`}
+                      className={`ft-cover${clickable ? ' ft-clickable' : ''}`}
                       src={item.cover}
                       alt=""
                       loading="lazy"
-                      onClick={canPreviewAlbum ? () => setSelectedAlbum(item) : undefined}
+                      onClick={handleCardClick}
                     />
                   )}
                   <div className="ft-card-body">
                     <div
-                      className={`ft-card-title${canPreviewAlbum ? ' ft-clickable' : ''}`}
+                      className={`ft-card-title${clickable ? ' ft-clickable' : ''}`}
                       title={title}
-                      onClick={canPreviewAlbum ? () => setSelectedAlbum(item) : undefined}
+                      onClick={handleCardClick}
                     >
                       {title}
                     </div>
@@ -414,6 +484,16 @@ export default function FrankentunePage() {
                         <span className="ft-badge partial">
                           Partly here{getOwnedTracks(item) ? ` · ${getOwnedTracks(item)}` : ''}
                         </span>
+                      )}
+                      {entityType === 'track' && item.preview && (
+                        <button
+                          type="button"
+                          className="btn btn-surface"
+                          onClick={() => toggleTrackPreview(String(item.id), item.preview)}
+                          title={isTrackPreviewPlaying ? 'Stop preview' : 'Play 30s preview'}
+                        >
+                          {isTrackPreviewPlaying ? <Square size={13} /> : <Play size={13} />}
+                        </button>
                       )}
                       {!isArtist && !isInLibrary(item) && (
                         <button
@@ -426,12 +506,12 @@ export default function FrankentunePage() {
                           {reqState ? requestStateLabel(reqState) : 'Get'}
                         </button>
                       )}
-                      {(isArtist || item.artist_id) && (
+                      {isArtist && (
                         <button
                           type="button"
                           className="btn btn-surface"
-                          disabled={busyId === `follow-${isArtist ? item.id : item.artist_id}`}
-                          onClick={() => void handleFollowArtist(Number(isArtist ? item.id : item.artist_id))}
+                          disabled={busyId === `follow-${item.id}`}
+                          onClick={() => void handleFollowArtist(Number(item.id))}
                         >
                           <UserPlus size={13} /> Follow
                         </button>
@@ -493,7 +573,7 @@ export default function FrankentunePage() {
                     {req.artist ? `${req.artist} — ` : ''}{req.album || req.title || req.source_id}
                   </div>
                   <div className="ft-card-sub">
-                    #{req.id} · {req.source} · {req.kind} {req.last_note ? `· ${req.last_note}` : ''}
+                    #{req.id}{req.created_by ? ` · ${req.created_by}` : ''} · {req.source} · {req.kind} {req.last_note ? `· ${req.last_note}` : ''}
                   </div>
                 </div>
                 <div className="ft-card-actions">
@@ -622,6 +702,37 @@ export default function FrankentunePage() {
           onClose={() => setSelectedAlbum(null)}
         />
       )}
+
+      {selectedArtistName &&
+        typeof document !== 'undefined' &&
+        createPortal(
+          <div
+            className="ft-modal-backdrop"
+            onClick={() => setSelectedArtistName(null)}
+            role="dialog"
+            aria-modal="true"
+          >
+            <div className="ft-modal" style={{ maxWidth: 880 }} onClick={e => e.stopPropagation()}>
+              <div className="ft-modal-header" style={{ justifyContent: 'space-between' }}>
+                <div className="ft-card-title" style={{ fontSize: '1.1rem' }}>
+                  {selectedArtistName}
+                </div>
+                <button
+                  type="button"
+                  className="btn btn-surface"
+                  onClick={() => setSelectedArtistName(null)}
+                  aria-label="Close"
+                >
+                  <X size={16} />
+                </button>
+              </div>
+              <div className="ft-modal-body">
+                <ArtistCatalogSection artistName={selectedArtistName} />
+              </div>
+            </div>
+          </div>,
+          document.body,
+        )}
     </div>
   );
 }
