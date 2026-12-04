@@ -35,6 +35,19 @@ jobs:
       - name: Generate prebuild artifacts
         run: npm run prebuild:release-notes
 
+      - name: Extract release notes and What's New
+        id: release-notes
+        shell: bash
+        run: |
+          set -euo pipefail
+          VERSION=$(node -p "require('./package.json').version")
+          node scripts/extract-release-section.mjs WHATS_NEW.md "$VERSION" > "$RUNNER_TEMP/whats-new.md"
+          BODY=$(node scripts/extract-release-section.mjs CHANGELOG.md "$VERSION")
+          EOF_MARKER=$(dd if=/dev/urandom bs=15 count=1 status=none | base64)
+          echo "body<<$EOF_MARKER" >> "$GITHUB_OUTPUT"
+          echo "$BODY" >> "$GITHUB_OUTPUT"
+          echo "$EOF_MARKER" >> "$GITHUB_OUTPUT"
+
       - name: Build and publish Windows installer + updater manifest
         uses: tauri-apps/tauri-action@v0
         env:
@@ -44,7 +57,15 @@ jobs:
         with:
           tagName: ${{ github.ref_name }}
           releaseName: 'Frankentune ${{ github.ref_name }}'
-          releaseBody: 'Automated Windows release of Frankentune Desktop.'
+          releaseBody: ${{ steps.release-notes.outputs.body }}
           releaseDraft: false
           prerelease: false
           args: --bundles nsis
+
+      - name: Upload whats-new.md release asset
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          gh release upload "${{ github.ref_name }}" "$RUNNER_TEMP/whats-new.md" --clobber
