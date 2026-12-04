@@ -2,7 +2,13 @@ import { describe, expect, it, beforeEach, vi } from 'vitest';
 import { getEngineUrl, setEngineUrl } from './api';
 import { useFrankentuneDislikesStore } from './dislikesStore';
 import { getOwnedTracks, getTotalTracks, isInLibrary, isPartialLibrary } from './types';
-import { buildRequestStateMap, isRequestLocked, requestKey, requestStateLabel } from './requestState';
+import {
+  buildRequestStateMap,
+  isRequestLocked,
+  requestButtonLabel,
+  requestKey,
+  requestStateLabel,
+} from './requestState';
 
 describe('Frankentune API & dislikes store', () => {
   beforeEach(() => {
@@ -50,7 +56,12 @@ describe('Frankentune API & dislikes store', () => {
 
   it('maps request states and locks active/filed requests', () => {
     expect(requestStateLabel('downloading')).toBe('Downloading');
-    expect(requestStateLabel('waiting_for_matcher')).toBe('Checking');
+    expect(requestStateLabel('waiting_for_matcher')).toBe('Checking files');
+    expect(requestStateLabel('wanted')).toBe('Waiting in line');
+    expect(requestStateLabel('watching')).toBe('Watching Soulseek');
+    expect(requestButtonLabel('wanted')).toBe('On the way');
+    expect(requestButtonLabel('downloading')).toBe('Downloading');
+    expect(requestButtonLabel('failed')).toBe('Retry');
     expect(isRequestLocked('queued')).toBe(true);
     expect(isRequestLocked('downloading')).toBe(true);
     expect(isRequestLocked('failed')).toBe(false);

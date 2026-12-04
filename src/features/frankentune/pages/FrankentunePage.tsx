@@ -14,11 +14,15 @@ import { useFrankentuneDislikesStore } from '../dislikesStore';
 import {
   buildRequestStateMap,
   isRequestLocked,
+  requestButtonLabel,
   requestKey,
   requestStateLabel,
+  requestStateTone,
 } from '../requestState';
+import AdminTabPanel from '../components/AdminTabPanel';
 import AlbumPreviewModal from '../components/AlbumPreviewModal';
 import ArtistCatalogSection from '../components/ArtistCatalogSection';
+import PreviewWaveform from '../components/PreviewWaveform';
 import {
   getOwnedTracks,
   isInLibrary,
@@ -27,13 +31,18 @@ import {
   type FollowArtist,
   type FollowSuggestion,
   type FrankentuneRequest,
+  type FrankentuneRole,
   type InboxItem,
   type SearchEntityType,
   type SearchTab,
 } from '../types';
 import './FrankentunePage.css';
 
-type PageTab = 'search' | 'requests' | 'follows';
+type PageTab = 'search' | 'requests' | 'soulseek' | 'follows' | 'admin';
+
+const WAITING_STATES = new Set(['wanted', 'queued', 'sending', 'downloading', 'waiting_for_matcher']);
+const DONE_STATES = new Set(['filed', 'already_in_library']);
+const MISSED_STATES = new Set(['failed', 'blocked', 'cancelled']);
 
 const NINETY_DAYS_MS = 90 * 24 * 60 * 60 * 1000;
 
@@ -63,9 +72,15 @@ export default function FrankentunePage() {
   const [selectedAlbum, setSelectedAlbum] = useState<CatalogSearchItem | null>(null);
   const [selectedArtistName, setSelectedArtistName] = useState<string | null>(null);
   const [playingTrackId, setPlayingTrackId] = useState<string | null>(null);
+  const [trackPreviewProgress, setTrackPreviewProgress] = useState<{ current: number; duration: number }>({
+    current: 0,
+    duration: 30,
+  });
   const previewAudioRef = useRef<HTMLAudioElement | null>(null);
 
-  // Requests & Inbox state
+  // Role & Requests & Inbox state
+  const [role, setRole] = useState<FrankentuneRole>({ admin: false });
+  const [requestScope, setRequestScope] = useState<'all' | 'mine'>('all');
   const [requests, setRequests] = useState<FrankentuneRequest[]>([]);
   const [inbox, setInbox] = useState<InboxItem[]>([]);
   const [loadingReqs, setLoadingReqs] = useState(false);
@@ -82,21 +97,24 @@ export default function FrankentunePage() {
     setHealth(res);
   }, []);
 
-  const loadRequestsAndInbox = useCallback(async () => {
+  const loadRequestsAndInbox = useCallback(async (scope: 'all' | 'mine' = requestScope, isAdminUser = role.admin) => {
     setLoadingReqs(true);
     try {
+      const reqPath = isAdminUser && scope === 'all' ? '/requests?scope=all&limit=200' : '/requests?limit=200';
       const [reqs, inb] = await Promise.all([
-        frankentuneFetch<FrankentuneRequest[]>('/requests'),
-        frankentuneFetch<InboxItem[]>('/inbox'),
+        frankentuneFetch<FrankentuneRequest[]>(reqPath),
+        frankentuneFetch<InboxItem[]>('/inbox').catch(() => []),
       ]);
-      setRequests(Array.isArray(reqs) ? reqs : []);
+      const list = Array.isArray(reqs) ? reqs : [];
+      setRequests(list);
+      setRequestStates(prev => ({ ...buildRequestStateMap(list), ...prev }));
       setInbox(Array.isArray(inb) ? inb : []);
     } catch (err) {
       showToast(err instanceof Error ? err.message : 'Failed to load requests', 3000, 'error');
     } finally {
       setLoadingReqs(false);
     }
-  }, []);
+  }, [requestScope, role.admin]);
 
   const loadFollows = useCallback(async () => {
     setLoadingFollows(true);
@@ -117,7 +135,18 @@ export default function FrankentunePage() {
   useEffect(() => {
     void refreshHealth();
     void loadDislikes();
-    frankentuneFetch<FrankentuneRequest[]>('/requests')
+    frankentuneFetch<FrankentuneRole>('/me')
+      .then(me => {
+        const nextRole: FrankentuneRole = {
+          admin: Boolean(me?.admin),
+          username: me?.username,
+          checked_at: me?.checked_at,
+        };
+        setRole(nextRole);
+        const reqPath = nextRole.admin ? '/requests?scope=all&limit=200' : '/requests?limit=200';
+        return frankentuneFetch<FrankentuneRequest[]>(reqPath);
+      })
+      .catch(() => frankentuneFetch<FrankentuneRequest[]>('/requests'))
       .then(reqs => {
         if (Array.isArray(reqs)) {
           setRequests(reqs);
@@ -128,9 +157,11 @@ export default function FrankentunePage() {
   }, [refreshHealth, loadDislikes]);
 
   useEffect(() => {
-    if (pageTab === 'requests') void loadRequestsAndInbox();
+    if (pageTab === 'requests' || pageTab === 'soulseek') {
+      void loadRequestsAndInbox(requestScope, role.admin);
+    }
     if (pageTab === 'follows') void loadFollows();
-  }, [pageTab, loadRequestsAndInbox, loadFollows]);
+  }, [pageTab, requestScope, role.admin, loadRequestsAndInbox, loadFollows]);
 
   const handleSaveEngineUrl = async () => {
     setEngineUrl(engineInput);
@@ -219,20 +250,24 @@ export default function FrankentunePage() {
     const audio = new Audio(previewUrl);
     audio.onloadedmetadata = () => {
       const dur = Number.isFinite(audio.duration) && audio.duration > 0 ? audio.duration : 30;
-      const startAt = dur >= 20 ? 8 : Math.floor(dur * 0.25);
-      if (startAt > 0 && startAt < dur - 2) {
-        try {
-          audio.currentTime = startAt;
-        } catch {
-          // ignore
-        }
-      }
+      setTrackPreviewProgress({ current: 0, duration: dur });
+    };
+    audio.ontimeupdate = () => {
+      const dur = Number.isFinite(audio.duration) && audio.duration > 0 ? audio.duration : 30;
+      setTrackPreviewProgress({ current: audio.currentTime, duration: dur });
     };
     audio.onended = () => setPlayingTrackId(null);
     audio.onerror = () => setPlayingTrackId(null);
     previewAudioRef.current = audio;
     setPlayingTrackId(trackId);
+    setTrackPreviewProgress({ current: 0, duration: 30 });
     void audio.play().catch(() => setPlayingTrackId(null));
+  };
+
+  const seekTrackPreview = (seconds: number) => {
+    if (!previewAudioRef.current) return;
+    previewAudioRef.current.currentTime = seconds;
+    setTrackPreviewProgress(prev => ({ ...prev, current: seconds }));
   };
 
   const handleRequestGet = async (item: CatalogSearchItem) => {
@@ -266,11 +301,17 @@ export default function FrankentunePage() {
     }
   };
 
-  const handleFollowArtist = async (artistId: number) => {
+  const handleFollowArtist = async (artistId: number, artistName?: string) => {
     setBusyId(`follow-${artistId}`);
     try {
-      await frankentuneFetch(`/follows/${artistId}`, { method: 'PUT', body: {} });
-      showToast('Artist followed', 2200, 'success');
+      await frankentuneFetch(`/follows/${artistId}`, {
+        method: 'PUT',
+        body: {
+          ...(artistName ? { artist_name: artistName } : {}),
+          ...(!role.admin ? { like_only: true } : {}),
+        },
+      });
+      showToast(role.admin ? 'Artist followed' : 'Artist liked', 2200, 'success');
     } catch (err) {
       showToast(err instanceof Error ? err.message : 'Follow failed', 3000, 'error');
     } finally {
@@ -347,6 +388,63 @@ export default function FrankentunePage() {
     return { newSuggestions: recent, moreSuggestions: older };
   }, [suggestions]);
 
+  const { soulseekRequests, needsYouRequests, onTheWayRequests, addedRequests, missedRequests } =
+    useMemo(() => {
+      const soulseek: FrankentuneRequest[] = [];
+      const needs: FrankentuneRequest[] = [];
+      const onTheWay: FrankentuneRequest[] = [];
+      const added: FrankentuneRequest[] = [];
+      const missed: FrankentuneRequest[] = [];
+      for (const r of requests) {
+        const s = (r.state || '').toLowerCase();
+        if (s === 'watching') soulseek.push(r);
+        else if (s === 'needs_you') needs.push(r);
+        else if (WAITING_STATES.has(s)) onTheWay.push(r);
+        else if (DONE_STATES.has(s)) added.push(r);
+        else if (MISSED_STATES.has(s)) missed.push(r);
+        else onTheWay.push(r);
+      }
+      return {
+        soulseekRequests: soulseek,
+        needsYouRequests: needs,
+        onTheWayRequests: onTheWay,
+        addedRequests: added,
+        missedRequests: missed,
+      };
+    }, [requests]);
+
+  const renderRequestRow = (req: FrankentuneRequest) => {
+    const tone = requestStateTone(req.state);
+    const s = (req.state || '').toLowerCase();
+    return (
+      <div key={req.id} className="ft-row">
+        <div className="ft-row-info">
+          <div className="ft-card-title">
+            {req.artist ? `${req.artist} — ` : ''}
+            {req.album || req.title || req.source_id}
+          </div>
+          <div className="ft-card-sub">
+            #{req.id}
+            {req.created_by ? ` · ${req.created_by}` : ''} · {req.source} · {req.kind}
+            {req.last_note ? ` · ${req.last_note}` : ''}
+          </div>
+        </div>
+        <div className="ft-card-actions" style={{ marginTop: 0 }}>
+          <span className={`ft-badge tone-${tone}`}>{requestStateLabel(req.state)}</span>
+          {s !== 'filed' && s !== 'already_in_library' && s !== 'cancelled' && (
+            <button
+              type="button"
+              className="btn btn-surface"
+              onClick={() => void handleCancelRequest(req.id)}
+            >
+              <X size={13} /> Cancel
+            </button>
+          )}
+        </div>
+      </div>
+    );
+  };
+
   return (
     <div className="ft-page">
       <div className="ft-header">
@@ -387,11 +485,27 @@ export default function FrankentunePage() {
         </button>
         <button
           type="button"
+          className={`ft-tab ${pageTab === 'soulseek' ? 'active' : ''}`}
+          onClick={() => setPageTab('soulseek')}
+        >
+          Soulseek{soulseekRequests.length > 0 ? ` (${soulseekRequests.length})` : ''}
+        </button>
+        <button
+          type="button"
           className={`ft-tab ${pageTab === 'follows' ? 'active' : ''}`}
           onClick={() => setPageTab('follows')}
         >
-          Follows
+          {role.admin ? 'Follows' : 'Likes'}
         </button>
+        {role.admin && (
+          <button
+            type="button"
+            className={`ft-tab ${pageTab === 'admin' ? 'active' : ''}`}
+            onClick={() => setPageTab('admin')}
+          >
+            Admin
+          </button>
+        )}
       </div>
 
       {pageTab === 'search' && (
@@ -478,6 +592,14 @@ export default function FrankentunePage() {
                       {title}
                     </div>
                     {sub && <div className="ft-card-sub" title={sub}>{sub}</div>}
+                    {entityType === 'track' && isTrackPreviewPlaying && item.preview && (
+                      <PreviewWaveform
+                        previewUrl={item.preview}
+                        currentTime={trackPreviewProgress.current}
+                        duration={trackPreviewProgress.duration}
+                        onSeek={seekTrackPreview}
+                      />
+                    )}
                     <div className="ft-card-actions">
                       {isInLibrary(item) && <span className="ft-badge in-lib">In library</span>}
                       {isPartialLibrary(item) && (
@@ -503,7 +625,7 @@ export default function FrankentunePage() {
                           onClick={() => void handleRequestGet(item)}
                         >
                           {locked ? <Check size={13} /> : <Download size={13} />}
-                          {reqState ? requestStateLabel(reqState) : 'Get'}
+                          {reqState ? requestButtonLabel(reqState) : 'Get'}
                         </button>
                       )}
                       {isArtist && (
@@ -511,9 +633,9 @@ export default function FrankentunePage() {
                           type="button"
                           className="btn btn-surface"
                           disabled={busyId === `follow-${item.id}`}
-                          onClick={() => void handleFollowArtist(Number(item.id))}
+                          onClick={() => void handleFollowArtist(Number(item.id), title)}
                         >
-                          <UserPlus size={13} /> Follow
+                          <UserPlus size={13} /> {role.admin ? 'Follow' : 'Like'}
                         </button>
                       )}
                     </div>
@@ -530,10 +652,33 @@ export default function FrankentunePage() {
 
       {pageTab === 'requests' && (
         <>
-          <div className="ft-card-actions">
-            <button type="button" className="btn btn-surface" onClick={() => void loadRequestsAndInbox()} disabled={loadingReqs}>
+          <div className="ft-search-controls">
+            <button
+              type="button"
+              className="btn btn-surface"
+              onClick={() => void loadRequestsAndInbox(requestScope, role.admin)}
+              disabled={loadingReqs}
+            >
               <RefreshCw size={14} /> Refresh
             </button>
+            {role.admin && (
+              <div className="ft-pill-row">
+                <button
+                  type="button"
+                  className={`ft-pill ${requestScope === 'all' ? 'active' : ''}`}
+                  onClick={() => setRequestScope('all')}
+                >
+                  All
+                </button>
+                <button
+                  type="button"
+                  className={`ft-pill ${requestScope === 'mine' ? 'active' : ''}`}
+                  onClick={() => setRequestScope('mine')}
+                >
+                  Mine
+                </button>
+              </div>
+            )}
           </div>
 
           {inbox.length > 0 && (
@@ -564,38 +709,67 @@ export default function FrankentunePage() {
             </>
           )}
 
-          <div className="ft-section-title">Requests ({requests.length})</div>
-          <div className="ft-list">
-            {requests.map(req => (
-              <div key={req.id} className="ft-row">
-                <div className="ft-row-info">
-                  <div className="ft-card-title">
-                    {req.artist ? `${req.artist} — ` : ''}{req.album || req.title || req.source_id}
-                  </div>
-                  <div className="ft-card-sub">
-                    #{req.id}{req.created_by ? ` · ${req.created_by}` : ''} · {req.source} · {req.kind} {req.last_note ? `· ${req.last_note}` : ''}
-                  </div>
-                </div>
-                <div className="ft-card-actions">
-                  <span className="ft-badge">{req.state}</span>
-                  {req.state !== 'filed' && req.state !== 'cancelled' && (
-                    <button
-                      type="button"
-                      className="btn btn-surface"
-                      onClick={() => void handleCancelRequest(req.id)}
-                    >
-                      <X size={13} /> Cancel
-                    </button>
-                  )}
-                </div>
-              </div>
-            ))}
-            {!loadingReqs && requests.length === 0 && (
+          {needsYouRequests.length > 0 && (
+            <>
+              <div className="ft-section-title">Needs you ({needsYouRequests.length})</div>
+              <div className="ft-list">{needsYouRequests.map(renderRequestRow)}</div>
+            </>
+          )}
+
+          {onTheWayRequests.length > 0 && (
+            <>
+              <div className="ft-section-title">On the way ({onTheWayRequests.length})</div>
+              <div className="ft-list">{onTheWayRequests.map(renderRequestRow)}</div>
+            </>
+          )}
+
+          {addedRequests.length > 0 && (
+            <>
+              <div className="ft-section-title">Added ({addedRequests.length})</div>
+              <div className="ft-list">{addedRequests.map(renderRequestRow)}</div>
+            </>
+          )}
+
+          {missedRequests.length > 0 && (
+            <>
+              <div className="ft-section-title">Missed &amp; Cancelled ({missedRequests.length})</div>
+              <div className="ft-list">{missedRequests.map(renderRequestRow)}</div>
+            </>
+          )}
+
+          {!loadingReqs &&
+            needsYouRequests.length === 0 &&
+            onTheWayRequests.length === 0 &&
+            addedRequests.length === 0 &&
+            missedRequests.length === 0 && (
               <div className="ft-empty">No requests yet.</div>
+            )}
+        </>
+      )}
+
+      {pageTab === 'soulseek' && (
+        <>
+          <div className="ft-card-actions">
+            <button
+              type="button"
+              className="btn btn-surface"
+              onClick={() => void loadRequestsAndInbox(requestScope, role.admin)}
+              disabled={loadingReqs}
+            >
+              <RefreshCw size={14} /> Refresh
+            </button>
+          </div>
+          <div className="ft-section-title">Watching Soulseek ({soulseekRequests.length})</div>
+          <div className="ft-list">
+            {soulseekRequests.map(renderRequestRow)}
+            {!loadingReqs && soulseekRequests.length === 0 && (
+              <div className="ft-empty">No items currently waiting on Soulseek.</div>
             )}
           </div>
         </>
       )}
+
+      {pageTab === 'admin' && role.admin && <AdminTabPanel />}
 
       {pageTab === 'follows' && (
         <>

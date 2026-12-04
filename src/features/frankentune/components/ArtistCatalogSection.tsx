@@ -5,8 +5,8 @@ import { FrankentuneError, frankentuneFetch } from '../api';
 import {
   buildRequestStateMap,
   isRequestLocked,
+  requestButtonLabel,
   requestKey,
-  requestStateLabel,
 } from '../requestState';
 import {
   getOwnedTracks,
@@ -15,6 +15,7 @@ import {
   isPartialLibrary,
   type CatalogSearchItem,
   type FrankentuneRequest,
+  type FrankentuneRole,
 } from '../types';
 import AlbumPreviewModal from './AlbumPreviewModal';
 import '../pages/FrankentunePage.css';
@@ -32,6 +33,7 @@ export default function ArtistCatalogSection({ artistName }: Props) {
   const [deezerArtistId, setDeezerArtistId] = useState<number | null>(null);
   const [following, setFollowing] = useState(false);
   const [followBusy, setFollowBusy] = useState(false);
+  const [isAdmin, setIsAdmin] = useState(true);
   const [albums, setAlbums] = useState<CatalogSearchItem[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -64,7 +66,7 @@ export default function ArtistCatalogSection({ artistName }: Props) {
         const id = Number(matched.id);
         setDeezerArtistId(id);
 
-        const [overview, followStatus, myReqs] = await Promise.all([
+        const [overview, followStatus, myReqs, me] = await Promise.all([
           frankentuneFetch<ArtistOverviewResponse>(
             `/deezer/artists/${id}?curated=${curated ? 'true' : 'false'}&sort=popular`,
           ),
@@ -72,9 +74,11 @@ export default function ArtistCatalogSection({ artistName }: Props) {
             following: false,
           })),
           frankentuneFetch<FrankentuneRequest[]>('/requests').catch(() => []),
+          frankentuneFetch<FrankentuneRole>('/me').catch(() => ({ admin: true })),
         ]);
         setAlbums(Array.isArray(overview.albums) ? overview.albums : []);
         setFollowing(Boolean(followStatus.following));
+        setIsAdmin(Boolean(me?.admin ?? true));
         if (Array.isArray(myReqs)) {
           setRequestStates(prev => ({ ...buildRequestStateMap(myReqs), ...prev }));
         }
@@ -98,11 +102,17 @@ export default function ArtistCatalogSection({ artistName }: Props) {
       if (following) {
         await frankentuneFetch(`/follows/${deezerArtistId}`, { method: 'DELETE' });
         setFollowing(false);
-        showToast(`Unfollowed ${artistName}`, 2000, 'info');
+        showToast(isAdmin ? `Unfollowed ${artistName}` : `Unliked ${artistName}`, 2000, 'info');
       } else {
-        await frankentuneFetch(`/follows/${deezerArtistId}`, { method: 'PUT', body: {} });
+        await frankentuneFetch(`/follows/${deezerArtistId}`, {
+          method: 'PUT',
+          body: {
+            artist_name: artistName,
+            ...(!isAdmin ? { like_only: true } : {}),
+          },
+        });
         setFollowing(true);
-        showToast(`Following ${artistName}`, 2200, 'success');
+        showToast(isAdmin ? `Following ${artistName}` : `Liked ${artistName}`, 2200, 'success');
       }
     } catch (err) {
       showToast(err instanceof Error ? err.message : 'Follow update failed', 2500, 'error');
@@ -164,31 +174,46 @@ export default function ArtistCatalogSection({ artistName }: Props) {
     const queue = [...unrequestedMissing];
     setGetAllProgress({ done: 0, total: queue.length });
     let requested = 0;
+    const sleep = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
+
     for (let i = 0; i < queue.length; i++) {
+      // Pace past nginx burst=10 (30r/m) so large discographies don't trip 429
+      if (i >= 8) {
+        await sleep(2150);
+      }
       const album = queue[i];
       const key = String(album.id);
       const rKey = requestKey('deezer', 'album', key);
       setRequestStates(prev => ({ ...prev, [rKey]: 'sending' }));
-      try {
-        const res = await frankentuneFetch<{ state?: string }>('/requests', {
-          method: 'POST',
-          body: {
-            kind: 'album',
-            source: 'deezer',
-            source_id: key,
-            artist: album.artist ?? artistName,
-            album: album.title ?? album.album ?? '',
-            mode: isPartialLibrary(album) ? 'missing' : 'full',
-          },
-        });
-        setRequestStates(prev => ({ ...prev, [rKey]: res.state || 'queued' }));
-        requested += 1;
-      } catch (err) {
-        if (err instanceof FrankentuneError && err.status === 409) {
-          const st = (err.detail as { state?: string } | undefined)?.state || 'queued';
-          setRequestStates(prev => ({ ...prev, [rKey]: st }));
-        } else {
-          setRequestStates(prev => ({ ...prev, [rKey]: 'failed' }));
+
+      let done = false;
+      for (let attempt = 1; attempt <= 3 && !done; attempt++) {
+        try {
+          const res = await frankentuneFetch<{ state?: string }>('/requests', {
+            method: 'POST',
+            body: {
+              kind: 'album',
+              source: 'deezer',
+              source_id: key,
+              artist: album.artist ?? artistName,
+              album: album.title ?? album.album ?? '',
+              mode: isPartialLibrary(album) ? 'missing' : 'full',
+            },
+          });
+          setRequestStates(prev => ({ ...prev, [rKey]: res.state || 'queued' }));
+          requested += 1;
+          done = true;
+        } catch (err) {
+          if (err instanceof FrankentuneError && err.status === 409) {
+            const st = (err.detail as { state?: string } | undefined)?.state || 'queued';
+            setRequestStates(prev => ({ ...prev, [rKey]: st }));
+            done = true;
+          } else if (err instanceof FrankentuneError && err.status === 429 && attempt < 3) {
+            await sleep(2500 * attempt);
+          } else {
+            setRequestStates(prev => ({ ...prev, [rKey]: 'failed' }));
+            done = true;
+          }
         }
       }
       setGetAllProgress({ done: i + 1, total: queue.length });
@@ -288,7 +313,7 @@ export default function ArtistCatalogSection({ artistName }: Props) {
               onClick={() => void handleToggleFollow()}
             >
               {following ? <UserMinus size={14} /> : <UserPlus size={14} />}
-              {following ? 'Following' : 'Follow'}
+              {isAdmin ? (following ? 'Following' : 'Follow') : (following ? 'Liked' : 'Like')}
             </button>
           )}
           <div className="ft-pill-row">
@@ -378,7 +403,7 @@ export default function ArtistCatalogSection({ artistName }: Props) {
                         onClick={() => void handleGet(album)}
                       >
                         {locked ? <Check size={13} /> : <Download size={13} />}
-                        {reqState ? requestStateLabel(reqState) : 'Get'}
+                        {reqState ? requestButtonLabel(reqState) : 'Get'}
                       </button>
                     )}
                   </div>

@@ -1,8 +1,12 @@
 import type { FrankentuneRequest } from './types';
 
+export type RequestTone = 'good' | 'warn' | 'fade';
+
+/** Status label for request rows (normalized with Frankentune Phone UI). */
 export function requestStateLabel(state: string): string {
   switch (state.toLowerCase()) {
     case 'already_in_library':
+    case 'filed':
       return 'In library';
     case 'blocked':
       return 'Blocked';
@@ -11,23 +15,66 @@ export function requestStateLabel(state: string): string {
     case 'downloading':
       return 'Downloading';
     case 'failed':
-      return 'Retry';
-    case 'filed':
-      return 'Filed';
+      return "Couldn't find";
     case 'needs_you':
-      return 'Needs review';
+      return 'Needs you';
     case 'queued':
-      return 'Queued';
     case 'requested':
-      return 'Requested';
-    case 'sending':
-      return 'Sending…';
-    case 'waiting_for_matcher':
-      return 'Checking';
     case 'wanted':
-      return 'Wanted';
+      return 'Waiting in line';
+    case 'sending':
+      return 'Getting…';
+    case 'waiting_for_matcher':
+      return 'Checking files';
+    case 'watching':
+      return 'Watching Soulseek';
     default:
       return state.replace(/_/g, ' ');
+  }
+}
+
+/** Status label for Get buttons / album & track cards (normalized with Phone UI). */
+export function requestButtonLabel(state: string): string {
+  switch (state.toLowerCase()) {
+    case 'already_in_library':
+    case 'filed':
+      return 'In library';
+    case 'blocked':
+      return 'Blocked';
+    case 'downloading':
+      return 'Downloading';
+    case 'failed':
+      return 'Retry';
+    case 'needs_you':
+      return 'Needs you';
+    case 'sending':
+      return 'Getting…';
+    case 'waiting_for_matcher':
+      return 'Checking files';
+    case 'watching':
+      return 'Watching Soulseek';
+    case 'queued':
+    case 'requested':
+    case 'wanted':
+      return 'On the way';
+    default:
+      return 'On the way';
+  }
+}
+
+export function requestStateTone(state: string): RequestTone {
+  switch (state.toLowerCase()) {
+    case 'already_in_library':
+    case 'downloading':
+    case 'filed':
+    case 'waiting_for_matcher':
+      return 'good';
+    case 'blocked':
+    case 'failed':
+    case 'needs_you':
+      return 'warn';
+    default:
+      return 'fade';
   }
 }
 

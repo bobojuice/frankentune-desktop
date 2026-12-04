@@ -8,6 +8,32 @@ Within each section, order by **user impact** (most noticeable first) — not PR
 `CHANGELOG.md` keeps strict PR order inside Added / Changed / Fixed.
 
 
+## [1.62.0] - 2026-12-04
+
+## Highlights
+
+### Beatport-style mini waveform for 30s previews
+- 30-second previews in the album preview modal and track search now start cleanly at `0:00` (the beginning of Deezer's sample) instead of skipping to 8 seconds.
+- Playing a preview renders a clickable, Beatport-style mini waveform so you can scrub anywhere in the sample.
+
+### Dedicated Soulseek tab
+- Added a **Soulseek** tab in Frankentune with a live count badge to monitor items currently waiting on Soulseek (`Watching Soulseek`).
+
+### Normalized Phone UI wording & grouped Requests
+- Request statuses and Get buttons now match the Frankentune Phone UI: **On the way** after clicking Get, **Downloading** (green badge), **Waiting in line**, **Checking files**, **Needs you**, **In library**, and **Watching Soulseek**.
+- Requests are now grouped into **Needs you**, **On the way**, **Added**, and **Missed & Cancelled**, with an **All / Mine** scope toggle for admins.
+
+### Household Admin tab
+- Admins now get an **Admin** tab in Frankentune to review **Follow Approvals** (Pending / Dismissed, Approve / Dismiss / Reconsider), switch **Household Default Mode** (New releases vs Everything), and manage **Household Monitors** (Pause / Resume, switch mode, Remove).
+- Non-admin accounts now see **Like / Liked** on artists instead of Follow.
+
+### Reliable Get All for large discographies
+- **Get All** now paces requests past the server's burst rate limit and automatically retries HTTP 429 responses so large artist catalogs (15+ albums) complete without dropping the last few releases to Retry.
+
+### In-app changelogs enabled
+- Releases now automatically populate both the in-app **Update** dialog and the **What's New** page.
+
+
 ## [1.57.0]
 
 ## Highlights

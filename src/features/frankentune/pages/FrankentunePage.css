@@ -206,6 +206,21 @@
   color: #fcd34d;
 }
 
+.ft-badge.tone-good {
+  background: rgba(52, 211, 153, 0.2);
+  color: #6ee7b7;
+}
+
+.ft-badge.tone-warn {
+  background: rgba(251, 191, 36, 0.2);
+  color: #fcd34d;
+}
+
+.ft-badge.tone-fade {
+  background: rgba(255, 255, 255, 0.1);
+  color: inherit;
+}
+
 .ft-list {
   display: flex;
   flex-direction: column;

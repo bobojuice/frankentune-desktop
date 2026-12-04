@@ -119,3 +119,41 @@ export interface PlaybackDislikes {
   album: string[];
   artist: string[];
 }
+
+export interface FrankentuneRole {
+  admin: boolean;
+  username?: string;
+  checked_at?: string;
+}
+
+export type FollowMode = 'all' | 'new';
+export type MonitorStatus = 'active' | 'paused';
+
+export interface FollowApproval {
+  id: number;
+  artist_id: number;
+  artist_name: string;
+  likers: number;
+  picture?: string;
+  state: 'pending' | 'dismissed';
+}
+
+export interface FollowHousehold {
+  mode: FollowMode;
+  settings: FollowSettings & {
+    what?: 'new_only' | 'everything_missing';
+    types?: Record<string, boolean>;
+  };
+}
+
+export interface FollowMonitor {
+  id: number;
+  artist_id: number;
+  artist_name: string;
+  likers: number;
+  mode: FollowMode;
+  picture?: string;
+  status: MonitorStatus;
+  settings: FollowSettings | null;
+  effective: FollowSettings;
+}

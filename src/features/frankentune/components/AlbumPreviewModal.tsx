@@ -3,8 +3,9 @@ import { createPortal } from 'react-dom';
 import { Check, Download, Play, Square, X } from 'lucide-react';
 import { showToast } from '@/lib/dom/toast';
 import { FrankentuneError, frankentuneFetch } from '../api';
-import { isRequestLocked, requestStateLabel } from '../requestState';
+import { isRequestLocked, requestButtonLabel } from '../requestState';
 import { isInLibrary, isPartialLibrary, type CatalogSearchItem } from '../types';
+import PreviewWaveform from './PreviewWaveform';
 
 interface AlbumOverviewPayload {
   album?: CatalogSearchItem;
@@ -98,15 +99,7 @@ export default function AlbumPreviewModal({
     const audio = new Audio(url);
     audio.onloadedmetadata = () => {
       const dur = Number.isFinite(audio.duration) && audio.duration > 0 ? audio.duration : 30;
-      const startAt = dur >= 20 ? 8 : Math.floor(dur * 0.25);
-      if (startAt > 0 && startAt < dur - 2) {
-        try {
-          audio.currentTime = startAt;
-        } catch {
-          // ignore if browser blocks seek before play
-        }
-      }
-      setPreviewProgress({ current: audio.currentTime, duration: dur });
+      setPreviewProgress({ current: 0, duration: dur });
     };
     audio.ontimeupdate = () => {
       const dur = Number.isFinite(audio.duration) && audio.duration > 0 ? audio.duration : 30;
@@ -217,7 +210,7 @@ export default function AlbumPreviewModal({
               onClick={() => void handleGetAlbum()}
             >
               {albumLocked ? <Check size={14} /> : <Download size={14} />}
-              {localAlbumState ? requestStateLabel(localAlbumState) : 'Get Album'}
+              {localAlbumState ? requestButtonLabel(localAlbumState) : 'Get Album'}
             </button>
           )}
           <button type="button" className="btn btn-surface" onClick={onClose} aria-label="Close">
@@ -250,21 +243,13 @@ export default function AlbumPreviewModal({
                         <div className="ft-card-sub">
                           {[tr.artist, formatDuration(tr.duration)].filter(Boolean).join(' · ')}
                         </div>
-                        {isPlaying && (
-                          <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginTop: 4 }}>
-                            <input
-                              type="range"
-                              min={0}
-                              max={Math.max(1, Math.floor(previewProgress.duration))}
-                              value={Math.floor(previewProgress.current)}
-                              onChange={e => seekPreview(Number(e.target.value))}
-                              style={{ flex: 1, accentColor: '#34d399', cursor: 'pointer' }}
-                              aria-label="Preview position"
-                            />
-                            <span style={{ fontSize: '0.72rem', opacity: 0.7, whiteSpace: 'nowrap' }}>
-                              {formatDuration(previewProgress.current) || '0:00'} / {formatDuration(previewProgress.duration)}
-                            </span>
-                          </div>
+                        {isPlaying && tr.preview && (
+                          <PreviewWaveform
+                            previewUrl={tr.preview}
+                            currentTime={previewProgress.current}
+                            duration={previewProgress.duration}
+                            onSeek={seekPreview}
+                          />
                         )}
                       </div>
                     </div>
@@ -289,7 +274,7 @@ export default function AlbumPreviewModal({
                           onClick={() => void handleGetTrack(tr)}
                         >
                           {tLocked ? <Check size={12} /> : <Download size={12} />}
-                          {tState ? requestStateLabel(tState) : 'Get'}
+                          {tState ? requestButtonLabel(tState) : 'Get'}
                         </button>
                       )}
                     </div>

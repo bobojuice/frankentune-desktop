@@ -9,6 +9,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 >
 
 
+## [1.62.0] - 2026-12-04
+
+### Added
+- **Beatport-style mini preview waveform** (`PreviewWaveform.tsx`) in `AlbumPreviewModal` and `FrankentunePage` track search results, using Tauri's Rust byte proxy + Web Audio decoding with click-to-seek.
+- **Soulseek tab** in `FrankentunePage` with live count badge listing all `watching` requests.
+- **Admin tab** (`AdminTabPanel.tsx`) wired to `/me`, `/follows/approvals`, `/follows/household`, and `/follows/monitors` for admin accounts, plus **All / Mine** request scope toggle and non-admin `like_only` support.
+- Automated in-app changelog & `whats-new.md` release asset publishing in `.github/workflows/windows-release.yml`.
+
+### Changed
+- Normalized request status labels and Get button wording across `requestState.ts`, `FrankentunePage.tsx`, `ArtistCatalogSection.tsx`, and `AlbumPreviewModal.tsx` to match the Frankentune Phone UI (`On the way`, `Waiting in line`, `Downloading`, `Checking files`, `Needs you`, `In library`, `Watching Soulseek`, `Couldn't find`).
+- Grouped Requests tab into **Needs you**, **On the way**, **Added**, and **Missed & Cancelled** sections.
+
+### Fixed
+- 30-second previews now start at `0:00` instead of jumping to `0:08`.
+- **Get All** in `ArtistCatalogSection.tsx` now paces requests past nginx's `burst=10` (`30r/m`) limit and retries HTTP 429 with backoff so 15+ album discographies complete cleanly.
+
+
 ## [1.57.0]
 
 ## Added
