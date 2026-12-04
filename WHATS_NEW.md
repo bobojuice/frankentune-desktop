@@ -8,6 +8,15 @@ Within each section, order by **user impact** (most noticeable first) — not PR
 `CHANGELOG.md` keeps strict PR order inside Added / Changed / Fixed.
 
 
+## [1.63.0] - 2026-12-04
+
+## Highlights
+
+### Batched Get All (10 at a time)
+- **Get All** now submits missing releases in parallel **batches of 10** instead of switching to slow one-by-one requests after the first 10.
+- Between batches, the button shows a live refill countdown so it stays under the server rate limit without failing to Retry.
+
+
 ## [1.62.0] - 2026-12-04
 
 ## Highlights

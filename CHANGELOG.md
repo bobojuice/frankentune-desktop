@@ -9,6 +9,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 >
 
 
+## [1.63.0] - 2026-12-04
+
+### Changed
+- **Get All** in `ArtistCatalogSection.tsx` now sends requests in parallel batches of 10 with a live refill countdown between batches and automatic HTTP 429 retry backoff.
+
+
 ## [1.62.0] - 2026-12-04
 
 ### Added

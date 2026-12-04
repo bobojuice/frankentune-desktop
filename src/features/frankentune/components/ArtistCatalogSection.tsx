@@ -41,7 +41,11 @@ export default function ArtistCatalogSection({ artistName }: Props) {
   const [sortMode, setSortMode] = useState<'popular' | 'newest' | 'oldest'>('popular');
   const [requestStates, setRequestStates] = useState<Record<string, string>>({});
   const [selectedAlbum, setSelectedAlbum] = useState<CatalogSearchItem | null>(null);
-  const [getAllProgress, setGetAllProgress] = useState<{ done: number; total: number } | null>(null);
+  const [getAllProgress, setGetAllProgress] = useState<{
+    done: number;
+    total: number;
+    waitingSec?: number;
+  } | null>(null);
 
   const loadCatalog = useCallback(
     async (name: string, curated: boolean) => {
@@ -171,23 +175,19 @@ export default function ArtistCatalogSection({ artistName }: Props) {
 
   const handleGetAll = async () => {
     if (getAllProgress || unrequestedMissing.length === 0) return;
+    const BATCH_SIZE = 10;
+    const REFILL_WAIT_SEC = 20;
     const queue = [...unrequestedMissing];
     setGetAllProgress({ done: 0, total: queue.length });
     let requested = 0;
+    let completed = 0;
     const sleep = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
 
-    for (let i = 0; i < queue.length; i++) {
-      // Pace past nginx burst=10 (30r/m) so large discographies don't trip 429
-      if (i >= 8) {
-        await sleep(2150);
-      }
-      const album = queue[i];
+    const submitOne = async (album: CatalogSearchItem): Promise<boolean> => {
       const key = String(album.id);
       const rKey = requestKey('deezer', 'album', key);
       setRequestStates(prev => ({ ...prev, [rKey]: 'sending' }));
-
-      let done = false;
-      for (let attempt = 1; attempt <= 3 && !done; attempt++) {
+      for (let attempt = 1; attempt <= 3; attempt++) {
         try {
           const res = await frankentuneFetch<{ state?: string }>('/requests', {
             method: 'POST',
@@ -201,23 +201,43 @@ export default function ArtistCatalogSection({ artistName }: Props) {
             },
           });
           setRequestStates(prev => ({ ...prev, [rKey]: res.state || 'queued' }));
-          requested += 1;
-          done = true;
+          return true;
         } catch (err) {
           if (err instanceof FrankentuneError && err.status === 409) {
             const st = (err.detail as { state?: string } | undefined)?.state || 'queued';
             setRequestStates(prev => ({ ...prev, [rKey]: st }));
-            done = true;
-          } else if (err instanceof FrankentuneError && err.status === 429 && attempt < 3) {
-            await sleep(2500 * attempt);
-          } else {
-            setRequestStates(prev => ({ ...prev, [rKey]: 'failed' }));
-            done = true;
+            return false;
           }
+          if (err instanceof FrankentuneError && err.status === 429 && attempt < 3) {
+            await sleep(4000 * attempt);
+            continue;
+          }
+          setRequestStates(prev => ({ ...prev, [rKey]: 'failed' }));
+          return false;
         }
       }
-      setGetAllProgress({ done: i + 1, total: queue.length });
+      return false;
+    };
+
+    for (let start = 0; start < queue.length; start += BATCH_SIZE) {
+      if (start > 0) {
+        for (let sec = REFILL_WAIT_SEC; sec > 0; sec--) {
+          setGetAllProgress({ done: completed, total: queue.length, waitingSec: sec });
+          await sleep(1000);
+        }
+        setGetAllProgress({ done: completed, total: queue.length });
+      }
+      const batch = queue.slice(start, start + BATCH_SIZE);
+      await Promise.all(
+        batch.map(async album => {
+          const ok = await submitOne(album);
+          if (ok) requested += 1;
+          completed += 1;
+          setGetAllProgress({ done: completed, total: queue.length });
+        }),
+      );
     }
+
     setGetAllProgress(null);
     showToast(`Requested ${requested} of ${queue.length} missing releases`, 2800, 'success');
   };
@@ -301,7 +321,9 @@ export default function ArtistCatalogSection({ artistName }: Props) {
             >
               <Download size={14} />
               {getAllProgress
-                ? `Getting ${getAllProgress.done}/${getAllProgress.total}…`
+                ? getAllProgress.waitingSec
+                  ? `Batch ${getAllProgress.done}/${getAllProgress.total} · next in ${getAllProgress.waitingSec}s…`
+                  : `Getting ${getAllProgress.done}/${getAllProgress.total}…`
                 : `Get All (${unrequestedMissing.length})`}
             </button>
           )}
